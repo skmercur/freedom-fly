@@ -6,6 +6,7 @@ import { useGameStore } from "@/stores/gameStore";
 import { FrontPage } from "./FrontPage";
 import { SettingsPanel } from "./SettingsPanel";
 import { HUD } from "./HUD";
+import { Radio } from "./Radio";
 import { TouchControls } from "./TouchControls";
 import { Button, FlightOptions, GlassPanel } from "./primitives";
 
@@ -107,6 +108,7 @@ export function GameUI() {
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden font-sans text-white">
       {inFlight && <HUD />}
+      {(inFlight || phase === "crashed") && <Radio />}
       {phase === "flying" && <TouchControls />}
 
       {/* `initial={false}`: the static HTML must show the page, not opacity 0. */}

@@ -10,3 +10,9 @@
   for = "/models/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
+
+# Tower recordings are requested with their version (?v=…).
+[[headers]]
+  for = "/audio/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

@@ -45,11 +45,13 @@ export function SettingsPanel() {
     musicEnabled,
     mouseSteering,
     flightAssist,
+    towerRadio,
     volume,
     toggleSound,
     toggleMusic,
     toggleMouseSteering,
     toggleFlightAssist,
+    toggleTowerRadio,
     setVolume,
   } = useSettingsStore();
 
@@ -91,6 +93,11 @@ export function SettingsPanel() {
             Assist levels the wings and prevents stalls. Turn it off for loops
             and rolls.
           </p>
+          <Toggle
+            label="Tower Radio"
+            on={towerRadio}
+            onToggle={toggleTowerRadio}
+          />
           <FlightOptions />
 
           <div className="rounded-2xl bg-white/5 px-4 py-3">

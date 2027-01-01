@@ -215,6 +215,7 @@ freedom-fly/
 │   │   ├── proceduralWorld.ts   # Height, river, masks and baked light as pure functions
 │   │   ├── wreckParts.ts        # The 19 aircraft parts: mass, box, joint strength, fuel
 │   │   ├── wreckage.ts          # Breakup physics in a Rapier world of its own
+│   │   ├── atc.ts               # Control tower: what it says and when
 │   │   ├── worldTiles.ts        # Terrain tile and scatter builders (run in workers)
 │   │   ├── worldWorkers.ts      # Priority worker pool for world.worker.ts
 │   │   ├── culling.ts           # Frustum and heightfield occlusion culling
@@ -234,6 +235,7 @@ freedom-fly/
 │       ├── HUD.tsx              # Direct-DOM rAF flight instruments + warnings + FPS counter
 │       ├── FrontPage.tsx        # First page: in-game still, then the live demo flight; gallery, controls, repo link
 │       ├── SettingsPanel.tsx    # Sound, music, mouse steering, volume controls
+│       ├── Radio.tsx            # Plays tower calls and shows their captions
 │       ├── TouchControls.tsx    # Coarse-pointer virtual stick + throttle rail
 │       └── primitives.tsx       # GlassPanel and Button primitives
 ├── lib/                         # Shared framework-agnostic utilities & tunables
@@ -241,7 +243,10 @@ freedom-fly/
 │   ├── audio.ts                 # Procedural Web Audio API synth (engine, wind, music, SFX)
 │   ├── options.ts               # Wind and light option lists, labels and cycling
 │   ├── math.ts                  # clamp, lerp, damp, randRange (note: randInt/weightedPick unused)
-│   └── storage.ts               # SSR-safe localStorage JSON helpers
+│   ├── storage.ts               # SSR-safe localStorage JSON helpers
+│   ├── atcPhrases.ts            # Every tower phrase: spoken text and caption
+│   ├── atcVoice.json            # Generated: version of each recorded phrase
+│   └── radioVoice.ts            # VHF receiver: levels, joins and colours recordings
 ├── stores/                      # Zustand stores (React-facing state only)
 │   ├── gameStore.ts             # phase, crashReason, started, flightId
 │   └── settingsStore.ts         # Persisted audio & mouseSteering settings
@@ -530,6 +535,7 @@ When adding or modifying logic, establish and maintain the following test pyrami
 | `pnpm exec tsc --noEmit` | Run strict TypeScript type-check (no emit) |
 | `pnpm test` | Run Vitest: `tests/engine.test.ts` (units) and `tests/gameplay.test.ts` (whole flights on real Rapier) |
 | `pnpm validate:assets` | Validate shipped GLB compression, quantization, LODs, trim sheets & impostors |
+| `node scripts/atc-voice.mjs --voice "<name>"` | Record new or changed tower phrases with the ElevenLabs CLI (`elevenlabs auth login` first; spends credits; `--dry-run` shows the cost) |
 | `pnpm build` | Build static export into `out/` (same command run by Netlify) |
 | `pnpm start` | Note: `next start` does **not** serve `output: "export"` builds; serve `out/` with a static server (e.g., `pnpm dlx serve out`) to verify the production export locally |
 
@@ -599,6 +605,7 @@ All P0–P2 risks from the initial audit have been resolved:
 - **Crash causes** are decided in `groundContact.ts`: `terrain`, `trees`, `water`, `gear`, plus `overstress` from `flight.ts`. Every input device must be able to lower the gear.
 - **Breakup**: a crash hands the aircraft to `wreckage.ts`, which builds a throwaway Rapier world of 19 jointed parts. Contact loads travel through the joints and tear those above the `strength` in `wreckParts.ts`, so the kind of crash decides what comes off. Tune strengths there and the rest in the `WRECK_*` constants; `tests/wreck.test.ts` holds the expected outcomes. `endWreck()` must free the world on every respawn.
 - **Crash warm-up**: `Wreckage` and `CrashEffects` draw at zero size for `WARM_UP_FRAMES` frames behind the front page so that shaders compile before the first impact. A new crash material must take part in it.
+- **Control tower**: `atc.ts` only reads the flight and sends lists of phrase ids; `Radio.tsx` turns them into sound and captions. North is -Z, so the home strip is runway 18/36. Mountains stand right behind its north end: take-offs go south (18), landings go north (36), and arrivals follow the river. `tests/atc.test.ts` flies a pilot who obeys every call over the real terrain. The voice is recorded ahead of time because a static site cannot hide an API key: never call ElevenLabs from the browser. After editing `say` in `atcPhrases.ts`, run `scripts/atc-voice.mjs`. The voice is a clone of a real person's: use it only for the tower.
 - **After a crash** a new flight starts after `RESPAWN_DELAY`, or at once with "Fly again", Space, Enter or gamepad A.
 
 ### Remaining Future Enhancements

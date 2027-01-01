@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { setStickAxis, setThrottleTarget } from "@/game/systems/input";
 import { extendFlaps, flight, toggleGear } from "@/game/systems/flight";
+import { callTower } from "@/game/systems/atc";
 import { useGameStore } from "@/stores/gameStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { FLAP_NOTCH_DEG } from "@/lib/constants";
@@ -85,9 +86,10 @@ function ActionButtons() {
     ["Flaps", cycleFlaps],
     ["Gear", toggleGear],
     ["Lights", cycleLights],
+    ["Tower", callTower],
   ] as const;
   return (
-    <div className="pointer-events-auto absolute bottom-24 right-24 flex flex-col gap-2">
+    <div className="pointer-events-auto absolute bottom-24 right-24 grid grid-cols-2 gap-2">
       {actions.map(([label, action]) => (
         <button
           key={label}

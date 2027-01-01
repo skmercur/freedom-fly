@@ -7,6 +7,7 @@ import { flight, resetFlight, stepFlight } from "@/game/systems/flight";
 import { resolveGroundContact } from "@/game/systems/groundContact";
 import { initPhysics, teleportBody } from "@/game/systems/physics";
 import { groundHeightAt } from "@/game/systems/terrain";
+import { atcCrash, resetAtc, stepAtc } from "@/game/systems/atc";
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
 import { gamepadConfirm, pollGamepad } from "@/game/systems/gamepad";
 import { setMouseAxes } from "@/game/systems/input";
@@ -101,6 +102,7 @@ function spawn(): void {
     );
     resetFlight(_spawn, AIR_START.heading, AIR_START.speed);
   }
+  resetAtc();
   freeLook.yaw = 0;
   freeLook.pitch = 0;
   cameraCut = true;
@@ -220,10 +222,12 @@ export function FlightRig() {
         if (flight.overstressed) {
           crash("overstress");
         }
+        stepAtc(dt);
       }
 
       if (store.phase === "crashed" && wreck.active) {
         stepWreck(dt);
+        stepAtc(dt);
         if (gamepadConfirm()) store.respawn();
         // The camera, shadows and world streaming follow the cabin from here,
         // trailing a little so the crash keeps its momentum on screen.
@@ -354,5 +358,6 @@ function crash(reason: CrashReason): void {
   // Start level with the chase camera, a little to the sunlit side.
   wreckOrbit = Math.atan2(_camOffset.x, _camOffset.z) + 0.35;
   wreckLift = 0;
+  atcCrash();
   startWreck(flight, reason);
 }

@@ -18,6 +18,8 @@ interface PersistedSettings {
   mouseSteering: boolean;
   /** Limit bank, angle of attack and load so the aircraft forgives mistakes. */
   flightAssist: boolean;
+  /** Control tower on the radio, spoken and as captions. */
+  towerRadio: boolean;
   windLevel: WindLevel;
   lights: LightMode;
   volume: number;
@@ -28,6 +30,7 @@ const DEFAULTS: PersistedSettings = {
   musicEnabled: true,
   mouseSteering: true,
   flightAssist: true,
+  towerRadio: true,
   windLevel: "light",
   lights: "all",
   volume: 0.7,
@@ -38,6 +41,7 @@ interface SettingsState extends PersistedSettings {
   toggleMusic: () => void;
   toggleMouseSteering: () => void;
   toggleFlightAssist: () => void;
+  toggleTowerRadio: () => void;
   setWindLevel: (level: WindLevel) => void;
   cycleWind: () => void;
   setLights: (mode: LightMode) => void;
@@ -84,6 +88,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const flightAssist = !get().flightAssist;
     set({ flightAssist });
     persist({ ...get(), flightAssist });
+  },
+
+  toggleTowerRadio: () => {
+    const towerRadio = !get().towerRadio;
+    set({ towerRadio });
+    persist({ ...get(), towerRadio });
   },
 
   setWindLevel: (windLevel) => {

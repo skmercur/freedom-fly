@@ -217,6 +217,23 @@ export const TORQUE_FACTOR = 0.02;
 export const THROTTLE_RESPONSE = 0.6;
 export const STALL_BUFFET = 0.6;
 
+// --- Control tower -------------------------------------------------------
+/** Runway length and half width that count as the airfield (metres). */
+export const ATC_AIRFIELD_LENGTH = 560;
+export const ATC_AIRFIELD_WIDTH = 45;
+/** Beyond this distance the tower loses the aircraft (metres). */
+export const ATC_AIRSPACE = 15000;
+/** Arrivals turn back towards the runway this far south of it (metres). */
+export const ATC_FINAL_FIX = 2600;
+/** How far down the river an arrival is pointed (metres). */
+export const ATC_RIVER_LEAD = 1100;
+/** Gear still up this close to the threshold earns a warning (metres). */
+export const ATC_GEAR_CHECK = 1300;
+/** Seconds between two steering corrections. */
+export const ATC_VECTOR_EVERY = 11;
+/** Too high, fast (m/s) or far to the side this close in: go around. */
+export const ATC_GO_AROUND = { distance: 350, height: 110, speed: 68, side: 55 } as const;
+
 // --- Starting state ------------------------------------------------------
 export const START_THROTTLE = 0.46;
 export const ROTATE_SPEED = 38;

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { setKeyboardAxes, setThrottleTarget } from "@/game/systems/input";
 import { extendFlaps, retractFlaps, toggleGear } from "@/game/systems/flight";
+import { callTower } from "@/game/systems/atc";
 import { useGameStore } from "@/stores/gameStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -18,6 +19,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
  *   U                landing gear
  *   L                lights: all, navigation only, off
  *   V                wind: calm, light, moderate, strong
+ *   T                call the control tower
  *   Space / Enter    fly again after a crash
  *   Esc              pause in flight; back to menu elsewhere
  */
@@ -100,6 +102,10 @@ export function useKeyboard(): void {
         }
         if (k === "v") {
           useSettingsStore.getState().cycleWind();
+          return;
+        }
+        if (k === "t") {
+          callTower();
           return;
         }
         if (k === "u") {

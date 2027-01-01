@@ -6,6 +6,8 @@
  * touchdown, crashes (impacts, tearing, scraping, fire), UI clicks, and ambient music with zero audio file downloads.
  */
 
+import { RadioVoice } from "@/lib/radioVoice";
+
 type OscType = OscillatorType;
 
 export interface FlightAudioTelemetry {
@@ -53,6 +55,10 @@ class AudioEngine {
   private noise: AudioBuffer | null = null;
   private scrapeGain: GainNode | null = null;
   private fireGain: GainNode | null = null;
+
+  // Control tower
+  private radio: RadioVoice | null = null;
+  private radioGain: GainNode | null = null;
 
   /** Create/resume the AudioContext. Must be called from a user gesture. */
   ensure(): void {
@@ -226,6 +232,39 @@ class AudioEngine {
     this.stressOsc.start(t0);
   }
 
+  /**
+   * Play recorded tower phrases, with the engine turned down meanwhile.
+   * Resolves with the length in seconds; 0 when nothing can be heard.
+   */
+  async transmit(urls: readonly string[]): Promise<number> {
+    if (!this.ctx || !this.noise || !this.master || !this.sfxGain) return 0;
+    if (!this.radio) {
+      this.radioGain = this.ctx.createGain();
+      this.radioGain.connect(this.master);
+      this.radio = new RadioVoice(this.ctx, this.radioGain, this.noise);
+    }
+    if (!this.enabled) return 0;
+    this.radioGain!.gain.value = 1;
+    const seconds = await this.radio.play(urls);
+    if (seconds > 0) {
+      const t = this.ctx.currentTime;
+      const g = this.sfxGain.gain;
+      g.cancelScheduledValues(t);
+      g.setTargetAtTime(0.5, t, 0.08);
+      g.setTargetAtTime(this.enabled ? 0.9 : 0, t + seconds, 0.3);
+    }
+    return seconds;
+  }
+
+  /** Cut the tower off mid-sentence. */
+  stopRadio(): void {
+    this.radio?.stop();
+    if (this.sfxGain) {
+      this.sfxGain.gain.cancelScheduledValues(0);
+      this.applyGains();
+    }
+  }
+
   /** Endless filtered noise, silent until its gain is raised. */
   private loopNoise(
     buffer: AudioBuffer, type: BiquadFilterType, freq: number, q: number, rate: number,
@@ -326,6 +365,7 @@ class AudioEngine {
   setEnabled(on: boolean): void {
     this.enabled = on;
     this.applyGains();
+    if (!on) this.stopRadio();
   }
 
   setMusicEnabled(on: boolean): void {

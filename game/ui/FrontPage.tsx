@@ -30,7 +30,7 @@ const SHOTS = [
     src: "/showcase/runway.webp",
     alt: "The aircraft parked beside the runway below a grassy hill",
     title: "Or start from the runway",
-    text: "Trees, water and hard landings all end a flight. You start again two seconds later.",
+    text: "Trees, water and hard landings all end a flight. Watch the wreck, or press Space to fly again at once.",
   },
 ] as const;
 
@@ -57,6 +57,7 @@ const CONTROLS: readonly (readonly [string, string])[] = [
   ["U", "Landing gear"],
   ["L", "Lights: all, nav, off"],
   ["V", "Wind strength"],
+  ["T", "Call the tower"],
   ["Right mouse", "Look around"],
   ["Esc", "Pause"],
 ];

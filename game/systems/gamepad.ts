@@ -1,5 +1,6 @@
 import { setGamepadAxes } from "@/game/systems/input";
 import { extendFlaps, retractFlaps, toggleGear } from "@/game/systems/flight";
+import { callTower } from "@/game/systems/atc";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 /**
@@ -9,6 +10,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
  *   Right stick X   rudder
  *   Right trigger   throttle up · Left trigger  throttle down
  *   D-pad down/up   flaps down / up one notch (edge-triggered)
+ *   B               call the control tower
  *   A / X / Y       gear / lights / wind; A flies again after a crash
  */
 const DEADZONE = 0.15;
@@ -19,6 +21,7 @@ const dz = (v: number): number =>
 let prevGearButton = false;
 let prevLightsButton = false;
 let prevWindButton = false;
+let prevRadioButton = false;
 let prevDpadDown = false;
 let prevDpadUp = false;
 let wasConnected = false;
@@ -65,6 +68,9 @@ export function pollGamepad(): void {
   const gearButton = pad.buttons[0]?.pressed ?? false;
   if (gearButton && !prevGearButton) toggleGear();
   prevGearButton = gearButton;
+  const radioButton = pad.buttons[1]?.pressed ?? false;
+  if (radioButton && !prevRadioButton) callTower();
+  prevRadioButton = radioButton;
   const lightsButton = pad.buttons[2]?.pressed ?? false;
   if (lightsButton && !prevLightsButton) useSettingsStore.getState().cycleLights();
   prevLightsButton = lightsButton;

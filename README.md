@@ -26,7 +26,8 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 - **Dynamic sky** — drifting cumulus cloud field, speed-driven FOV, crash camera shake.
 - **Multi-input controls** — keyboard, gamepad, and touch (on-screen stick + throttle rail) all blended into a single shared input bus.
 - **Responsive UI** — animated menus, live flight instruments (airspeed, altitude, throttle, flight time), stall warning and ground-roll hint.
-- **Audio** — procedural engine, wind, touchdown and crash sounds synthesized via the Web Audio API (no asset downloads).
+- **Control tower** — a spoken controller clears you for take-off, steers you back to the runway when you press T, clears the landing, and warns about rising ground, a forgotten gear or a bad approach. Real wind, headings and distances, with captions. Voice recorded with ElevenLabs.
+- **Audio** — procedural engine, wind, touchdown and crash sounds synthesized via the Web Audio API (no asset downloads apart from the tower voice).
 - **Configurable** — every physics, camera, and cloud constant lives in [`lib/constants.ts`](lib/constants.ts) and is a one-line tweak.
 
 ## Getting Started
@@ -67,12 +68,13 @@ Then open [http://localhost:3000](http://localhost:3000).
 | **F / G**        | Flaps down / up one notch    |
 | **U**            | Landing gear up / down       |
 | **L**            | Lights: all, navigation only, off |
+| **T**            | Call the control tower       |
 | **V**            | Wind: calm, light, moderate, strong |
 | **Mouse**        | Steer (aim to fly); RMB drag = free-look |
 | **Esc**          | Pause / resume               |
 | **Space / Enter** | Fly again after a crash     |
-| **Gamepad**      | Left stick = pitch/roll, triggers = throttle, D-pad = flaps, A = gear (or fly again after a crash), X = lights, Y = wind |
-| **Touch**        | Left thumb-stick = roll/pitch, right rail = throttle, buttons for gear, flaps, lights and pause |
+| **Gamepad**      | Left stick = pitch/roll, triggers = throttle, D-pad = flaps, A = gear (or fly again after a crash), B = tower, X = lights, Y = wind |
+| **Touch**        | Left thumb-stick = roll/pitch, right rail = throttle, buttons for gear, flaps, lights, tower and pause |
 
 Keep your angle of attack in check — pull too hard or fly too slow and the wing **stalls** (you'll feel the buffet). Turns are flown by banking: the lift vector tilts and the nose comes around. Touch down gently, wings level, and you can **land** and take off again.
 
