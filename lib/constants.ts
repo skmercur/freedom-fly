@@ -94,6 +94,16 @@ export const ALGIERS_START = {
   heading: 1.72,
   speed: 72,
 } as const;
+/** Flights over a real town start beside it, those from an airport on its runway. */
+export const TOWN_START = {
+  /** Metres east and south of the town centre, and above the highest ground ahead. */
+  east: 900,
+  south: 2400,
+  altitude: 300,
+  speed: 72,
+  /** Metres in from the runway end. */
+  runwayOffset: 60,
+} as const;
 /** The city is loaded once the camera is this close to its centre (metres). */
 export const CITY_LOAD_DISTANCE = 17000;
 export const CITY_DATA_URL = "/data/algiers.bin?v=1";
@@ -143,13 +153,21 @@ interface GraphicsProfile {
     mid: number;
     far: number;
   };
+  /** Live map: `reach` is how far streets and buildings are loaded (metres);
+   *  the others are the sizes of its ground textures (pixels). */
+  map: { reach: number; roads: number; ground: number; pictureZoom: number };
+  /** Aircraft lights shine on their surroundings. */
+  lamps: boolean;
   shadows: {
     aircraftMap: number;
+    /** 0 leaves the near map out; the far map then covers its ground. */
     nearMap: number;
     /** Half-width of the near map and how far ahead it is centred (metres). */
     nearExtent: number;
     nearAhead: number;
     farMap: number;
+    farExtent: number;
+    farAhead: number;
     /** Frames between redraws of the far map. */
     farInterval: number;
   };
@@ -175,12 +193,16 @@ export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
     rocks: { lod0: 160, lod1: 480, far: 1300 },
     cloudRange: 12500,
     city: { textures: "", facadeSize: 512, near: 1250, mid: 5000, far: 13000 },
+    map: { reach: 6000, roads: 2048, ground: 2048, pictureZoom: 14 },
+    lamps: true,
     shadows: {
       aircraftMap: 1024,
       nearMap: 2048,
       nearExtent: 140,
       nearAhead: 85,
       farMap: 2048,
+      farExtent: 720,
+      farAhead: 430,
       farInterval: 5,
     },
   },
@@ -195,20 +217,24 @@ export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
       anisotropy: 2,
     },
     terrainDetail: false,
-    terrainSplit: 1.15,
-    terrainCache: 260,
+    terrainSplit: 0.9,
+    terrainCache: 220,
     maxWorkers: 2,
     trees: { lod0: 40, lod1: 130, full: 900, far: 2400, maxImpostors: 36_000 },
     rocks: { lod0: 60, lod1: 240, far: 700 },
     cloudRange: 9500,
     city: { textures: "_half", facadeSize: 256, near: 650, mid: 2400, far: 7000 },
+    map: { reach: 2600, roads: 1024, ground: 1024, pictureZoom: 13 },
+    lamps: false,
     shadows: {
       aircraftMap: 512,
-      nearMap: 1024,
+      nearMap: 0,
       nearExtent: 90,
       nearAhead: 55,
       farMap: 1024,
-      farInterval: 10,
+      farExtent: 300,
+      farAhead: 190,
+      farInterval: 6,
     },
   },
 };

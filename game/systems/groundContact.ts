@@ -3,6 +3,7 @@ import { flight, syncRenderPose } from "@/game/systems/flight";
 import { groundHeightAt } from "@/game/systems/terrain";
 import { hitsTree } from "@/game/systems/obstacles";
 import { setBodyLinvel, setBodyTranslation } from "@/game/systems/physics";
+import { geo } from "@/game/systems/geo";
 import { nearAlgiers } from "@/game/systems/algiers";
 import { RIVER_WATER_Y, sampleTerrainHeight } from "@/game/systems/proceduralWorld";
 import type { CrashReason } from "@/types/game";
@@ -34,7 +35,7 @@ const _up = new THREE.Vector3();
 
 /** Hitting something far above the bare ground means hitting a building. */
 function struck(ground: number, x: number, z: number): CrashReason {
-  return nearAlgiers(z) && ground - sampleTerrainHeight(x, z) > 2.5 ? "building" : "terrain";
+  return (geo.real || nearAlgiers(z)) && ground - sampleTerrainHeight(x, z) > 2.5 ? "building" : "terrain";
 }
 
 /**

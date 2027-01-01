@@ -18,7 +18,8 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 - **Real-time 6-DoF flight physics** — the aircraft is a [Rapier](https://github.com/dimforge/rapier) rigid body (WASM) flown with the Cessna 182 lift, drag, flap, stall, control and propeller tables from [JSBSim](https://github.com/JSBSim-Team/jsbsim), plus ground effect, adverse yaw, engine torque and gyroscopic inertia. Engine power is raised to about 470 hp so it can climb these mountains.
 - **Endless procedural world** — mountains, a river valley, forests and clouds are generated around you in web workers, with no edge to reach.
 - **Algiers** — the real city on its real relief: coastline, port, streets and about 100,000 buildings from OpenStreetMap, with the Maqam Echahid, the Djamaa el Djazaïr, Notre-Dame d'Afrique, the Grande Poste, Ketchaoua and the El Aurassi modelled by hand. Start above the bay, or follow the river north from the airfield.
-- **Phones and tablets** — detected automatically: touch controls, lighter graphics, a resolution that adapts to the device. Settings can force either profile.
+- **The whole of Algeria** — pick any of 558 towns or 45 civil airports. Relief, satellite colours, streets with lane markings, and buildings stream in from open map services as you fly (an internet connection is needed for this part).
+- **Phones and tablets** — detected automatically: touch controls, lighter graphics, a resolution and a level of detail that adapt to the device. Settings can force either profile.
 - **Runway or air start** — take off from the home airfield, or begin above the river. The HUD points back to the airfield from anywhere.
 - **Flight assist** — on by default: levels the wings when you let go and prevents stalls and overloads. Switch it off in Settings for loops and rolls.
 - **Land anywhere flat enough** — gear down, gently, wings level. Hard or steep contact, trees, the river and a belly landing each end the flight.

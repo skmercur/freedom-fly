@@ -7,6 +7,8 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { addGroundCollider, removeGroundCollider } from "@/game/systems/terrain";
+import { geo } from "@/game/systems/geo";
+import { onWorldChange } from "@/game/systems/world";
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { worldCuller, VisibilityResult } from "@/game/systems/culling";
@@ -98,9 +100,17 @@ function RunwayModel() {
     h.add(wrapper);
     wrapper.updateMatrixWorld(true);
     const windsock = createWindsock(wrapper, tiers);
-    addGroundCollider(tiers[0]);
+    // The home field is not a real place.
+    const place = () => {
+      if (geo.real) removeGroundCollider(tiers[0]);
+      else addGroundCollider(tiers[0]);
+    };
+    place();
+    const offWorld = onWorldChange(place);
 
     const unsub = registerFrameTask(FrameStage.WORLD, (state, dt) => {
+      wrapper.visible = !geo.real;
+      if (geo.real) return;
       const vis = worldCuller.testSphere(
         homeBase.x + 20,
         homeBase.ground + 12,
@@ -116,6 +126,7 @@ function RunwayModel() {
 
     return () => {
       unsub();
+      offWorld();
       removeGroundCollider(tiers[0], true);
       windsock?.dispose();
       h.remove(wrapper);

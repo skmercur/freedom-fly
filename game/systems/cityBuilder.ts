@@ -11,7 +11,7 @@ export const CITY_CELL = 1000;
 const UNIT = 0.2;
 
 /** Building styles of the file, and facade layers of scripts/blender/facades.py. */
-const Style = { HAUSSMANN: 0, FLATS: 1, CASBAH: 2, SLAB: 3, OFFICE: 4, SHED: 5, VILLA: 6 } as const;
+export const Style = { HAUSSMANN: 0, FLATS: 1, CASBAH: 2, SLAB: 3, OFFICE: 4, SHED: 5, VILLA: 6 } as const;
 const Layer = { HAUSSMANN: 0, FLATS: 1, CASBAH: 2, SLAB: 3, OFFICE: 4, STREET: 5, ROOF: 6, TILES: 7, SHED: 8 } as const;
 export const FACADE_LAYERS = 9;
 const WALL_OF = [Layer.HAUSSMANN, Layer.FLATS, Layer.CASBAH, Layer.SLAB, Layer.OFFICE, Layer.SHED, Layer.FLATS];
@@ -54,7 +54,18 @@ export interface CityMesh {
 }
 export const SOLID_STRIDE = 7;
 
-export class CityFile {
+/** Where the builder gets its buildings from: the Algiers file, or a map tile. */
+export interface CitySource {
+  /** Build in earth colours instead of white plaster. */
+  readonly earthen?: boolean;
+  /** Visit each building: corners as x, z pairs in world metres, clockwise from above. */
+  read(
+    cell: CityCell,
+    visit: (corners: Float64Array, style: number, second: boolean, floors: number, i: number) => void,
+  ): void;
+}
+
+export class CityFile implements CitySource {
   readonly cells: CityCell[] = [];
   private readonly bytes: Uint8Array;
   private at = 0;
@@ -87,11 +98,7 @@ export class CityFile {
     return v % 2 === 1 ? -(v + 1) / 2 : v / 2;
   }
 
-  /** Visit each building: corners as x, z pairs in world metres, clockwise from above. */
-  read(
-    cell: CityCell,
-    visit: (corners: Float64Array, style: number, second: boolean, floors: number, i: number) => void,
-  ): void {
+  read(cell: CityCell, visit: Parameters<CitySource["read"]>[1]): void {
     this.at = cell.offset;
     let qx = (cell.ix * CITY_CELL) / UNIT;
     let qz = (cell.iz * CITY_CELL) / UNIT;
@@ -112,7 +119,7 @@ export class CityFile {
 }
 
 /** Smallest rectangle around the corners: centre, unit long axis, half sizes. */
-function fitBox(c: Float64Array) {
+export function fitBox(c: Float64Array) {
   let best = { area: Infinity, x: 0, z: 0, ux: 1, uz: 0, a: 1, b: 1 };
   const n = c.length / 2;
   for (let i = 0; i < n; i++) {
@@ -199,14 +206,18 @@ class Buffers {
 }
 
 const UP = [0, 1, 0] as const;
+const WHITE = [1, 1, 1] as const;
+const EARTH = [0.98, 0.84, 0.67] as const;
 
 /** Build some cells as one mesh with its origin at (ox, 0, oz). */
-export function buildCity(file: CityFile, cells: CityCell[], lod: CityLod, ox: number, oz: number): CityMesh {
+export function buildCity(file: CitySource, cells: CityCell[], lod: CityLod, ox: number, oz: number): CityMesh {
   const b = new Buffers();
   const solids: number[] = [];
   const allCorners: number[] = [];
   let minY = Infinity;
   let maxY = -Infinity;
+
+  const earth = file.earthen ? EARTH : WHITE;
 
   for (const cell of cells) file.read(cell, (raw, style, second, floors, i) => {
     let area = 0;
@@ -248,7 +259,7 @@ export function buildCity(file: CityFile, cells: CityCell[], lod: CityLod, ox: n
     const shade = 0.82 + r(3) * 0.18;
     const plaster = PLASTER[Math.floor(r(1) ** 1.5 * PLASTER.length)];
     const plain = style === Style.SHED || style === Style.OFFICE;
-    const tint = (plain ? [245, 246, 246] : plaster).map((v) => v * shade);
+    const tint = (plain ? [245, 246, 246] : plaster).map((v, q) => v * shade * earth[q]);
     const layer = WALL_OF[style];
     const street =
       style === Style.HAUSSMANN ? (r(4) < 0.5 ? 1 : r(5) < 0.5 ? 0 : 2)
@@ -281,7 +292,7 @@ export function buildCity(file: CityFile, cells: CityCell[], lod: CityLod, ox: n
       else b.index.push(a, a + 1, a + 2, a, a + 2, a + 3);
     }
 
-    const roofTint = (style === Style.SHED ? [225, 228, 230] : [235, 231, 222]).map((v) => v * (0.8 + r(7) * 0.24));
+    const roofTint = (style === Style.SHED ? [225, 228, 230] : [235, 231, 222]).map((v, q) => v * (0.8 + r(7) * 0.24) * earth[q]);
     if (pitched && box) {
       const e = 0.35;
       const rise = Math.min(box.b * 0.55, 3.4);

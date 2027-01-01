@@ -1,3 +1,4 @@
+import { geo } from "@/game/systems/geo";
 import { ATC_PHRASES, DISTANCES, WIND_FROM, WIND_SPEEDS } from "@/lib/atcPhrases";
 import {
   ATC_AIRFIELD_LENGTH,
@@ -171,6 +172,8 @@ function greet(): void {
 
 /** The pilot keys the microphone: answer with whatever helps most now. */
 export function callTower(): void {
+  // The recorded controller only knows the home field.
+  if (geo.real) return;
   if (atc.stage === "down" || queue.some((q) => q.call.length === 0)) return;
   queue.length = 0;
   if (flight.grounded) {
@@ -187,6 +190,7 @@ export function callTower(): void {
 
 /** The aircraft is gone: call once, then raise the alarm. */
 export function atcCrash(): void {
+  if (geo.real) return;
   if (atc.stage === "down") return;
   atc.stage = "down";
   queue.length = 0;
@@ -278,6 +282,7 @@ function watchFlight(): void {
 
 /** Advance the tower by one frame of flight (or of watching a wreck). */
 export function stepAtc(dt: number): void {
+  if (geo.real) return;
   clock += dt;
   if (atc.stage !== "down") watchFlight();
 

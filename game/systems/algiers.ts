@@ -1,6 +1,7 @@
 import { unzlibSync } from "three/examples/jsm/libs/fflate.module.js";
 import data from "@/lib/algiers.json";
 import { ALGIERS_X, ALGIERS_Z } from "@/lib/constants";
+import { geo } from "@/game/systems/geo";
 
 /**
  * The real relief and coastline of Algiers, as grids decoded once per thread.
@@ -171,5 +172,8 @@ export function algiersRiverX(z: number, generated: number): number {
 
 /** 1 along the river, falling to 0 where it meets the sea. */
 export function riverStrength(z: number): number {
-  return ramp(MOUTH - 250, MOUTH + 100, z);
+  const flowing = ramp(MOUTH - 250, MOUTH + 100, z);
+  if (!geo.real) return flowing;
+  // The mapped course ends south of the city; past it the relief has the valley.
+  return geo.baked ? flowing * (1 - ramp(SOUTH + 50, course.z0, z - ALGIERS_Z)) : 0;
 }

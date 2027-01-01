@@ -13,15 +13,17 @@ import {
 } from "@/lib/constants";
 import { quality } from "@/game/systems/quality";
 import { castInto, ShadowLayer } from "@/game/effects/sunShadows";
-import { createFacadeMaterial, createPaintedMaterial } from "@/game/entities/cityMaterials";
+import { cityGeometry, Facades } from "@/game/entities/cityFacade";
+import { createPaintedMaterial } from "@/game/entities/cityMaterials";
 import { loadCityGround } from "@/game/entities/cityGround";
-import { stripToArrayTexture } from "@/game/entities/terrainMaterial";
-import { CITY_CELL, FACADE_LAYERS, type CityCell, type CityLod, type CityMesh } from "@/game/systems/cityBuilder";
+import { CITY_CELL, type CityCell, type CityLod, type CityMesh } from "@/game/systems/cityBuilder";
 import type { CityReply, CityRequest } from "@/game/systems/city.worker";
 import { COPIES, LANDMARKS } from "@/game/systems/cityLayout";
 import { setCityReady, setCitySolids } from "@/game/systems/cityState";
 import { worldCuller, type OcclusionState, VisibilityResult } from "@/game/systems/culling";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
+import { sceneDetail } from "@/game/systems/adaptiveResolution";
+import { geo } from "@/game/systems/geo";
 import { sampleTerrainHeight } from "@/game/systems/proceduralWorld";
 import { addGroundCollider, removeGroundCollider } from "@/game/systems/terrain";
 
@@ -48,41 +50,6 @@ interface Block extends OcclusionState {
   minY: number;
   maxY: number;
   lastUsed: number;
-}
-
-function toGeometry(m: CityMesh): THREE.BufferGeometry {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(m.position, 3));
-  g.setAttribute("normal", new THREE.BufferAttribute(m.normal, 4, true));
-  g.setAttribute("uv", new THREE.BufferAttribute(m.uv, 2));
-  g.setAttribute("aInfo", new THREE.BufferAttribute(m.info, 4, true));
-  g.setAttribute("aTint", new THREE.BufferAttribute(m.color, 4, true));
-  g.setIndex(new THREE.BufferAttribute(m.index, 1));
-  g.computeBoundingSphere();
-  return g;
-}
-
-/** Facade sheet and its material: kept between visits, which saves a compile. */
-class Facades {
-  private made: { sheet: THREE.Texture; material: THREE.Material } | null = null;
-
-  async get(): Promise<THREE.Material> {
-    if (this.made) return this.made.material;
-    const url = `/textures/algiers_facades${Q.textures}.webp?v=1`;
-    const image = await new THREE.ImageBitmapLoader().setOptions({ premultiplyAlpha: "none" }).loadAsync(url);
-    if (!this.made) {
-      const sheet = stripToArrayTexture(image, true, 8, Q.facadeSize, FACADE_LAYERS);
-      this.made = { sheet, material: createFacadeMaterial(sheet) };
-    }
-    image.close();
-    return this.made.material;
-  }
-
-  dispose(): void {
-    this.made?.sheet.dispose();
-    this.made?.material.dispose();
-    this.made = null;
-  }
 }
 
 /** Everything that exists only while the city is near. */
@@ -257,9 +224,9 @@ class CityStream {
   /** Draw a block, or its children once every one of them has arrived. */
   private select(b: Block, p: THREE.Vector3, out: Block[]): void {
     const d = this.distance(b, p);
-    if (d > Q.far) return;
+    if (d > Q.far * sceneDetail()) return;
     b.lastUsed = this.epoch;
-    if (b.level > 0 && d < RANGE[b.level - 1]) {
+    if (b.level > 0 && d < RANGE[b.level - 1] * sceneDetail()) {
       for (const k of b.kids) {
         k.lastUsed = this.epoch;
         if (k.state !== "loaded") this.wanted.push(k);
@@ -296,7 +263,7 @@ class CityStream {
       const { block, mesh } = next;
       block.state = "loaded";
       if (mesh.index.length > 0) {
-        block.mesh = new THREE.Mesh(toGeometry(mesh), this.facade);
+        block.mesh = new THREE.Mesh(cityGeometry(mesh), this.facade);
         block.mesh.position.set(block.x, 0, block.z);
         block.mesh.updateMatrixWorld(true);
         block.mesh.matrixAutoUpdate = false;
@@ -364,7 +331,8 @@ export function City() {
     const facades = new Facades();
     const unsub = registerFrameTask(FrameStage.WORLD, (state) => {
       const p = state.camera.position;
-      const away = Math.hypot(p.x - ALGIERS_X, p.z - ALGIERS_Z);
+      // In the rest of Algeria the city belongs to the live map.
+      const away = geo.baked ? Math.hypot(p.x - ALGIERS_X, p.z - ALGIERS_Z) : Infinity;
       if (!city && away < CITY_LOAD_DISTANCE) city = new CityStream(root, facades);
       else if (city && away > CITY_LOAD_DISTANCE + 2500) {
         city.dispose();

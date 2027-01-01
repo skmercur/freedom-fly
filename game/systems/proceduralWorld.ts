@@ -16,6 +16,8 @@ import {
   outerShore,
   riverStrength,
 } from "@/game/systems/algiers";
+import { geo } from "@/game/systems/geo";
+import { sampleRelief } from "@/game/systems/relief";
 
 /**
  * Deterministic alpine world generator (pure math, no Three.js / DOM imports so
@@ -230,6 +232,7 @@ export function airfieldFlattenFactor(x: number, z: number): number {
  * octaves, for occlusion marches and sun-shadow rays that only need the massif.
  */
 export function sampleTerrainHeight(x: number, z: number, detail = 1): number {
+  if (geo.real) return realHeight(x, z, detail);
   if (!nearAlgiers(z)) return generatedHeight(x, z, detail);
 
   // Real relief inside Algiers, generated mountains around it, sea to the north.
@@ -246,8 +249,61 @@ export function sampleTerrainHeight(x: number, z: number, detail = 1): number {
     }
   }
   if (real > 0) h += (algiersElevation(x, z) - h) * real;
-  h += RIVER_WATER_Y;
+  return carveRiver(x, z, h + RIVER_WATER_Y);
+}
 
+const _strip = { height: 0 };
+/** Apron beside a runway that is level with it, and the slope beyond (metres). */
+const STRIP_APRON = 70;
+const STRIP_SLOPE = 220;
+
+/**
+ * Elevation data has bumps that no runway has. Near one, returns how much the
+ * ground follows it, and its height in `_strip`: the mean along the centreline.
+ */
+function stripHeight(x: number, z: number): number {
+  for (const s of geo.ground) {
+    const rx = x - s.x;
+    const rz = z - s.z;
+    const along = rx * s.dx + rz * s.dz;
+    const off = Math.max(Math.abs(rz * s.dx - rx * s.dz) - s.half, 0);
+    const past = Math.max(-along, along - s.length, 0);
+    const d = Math.hypot(off, past);
+    if (d >= STRIP_APRON + STRIP_SLOPE) continue;
+    const at = Math.min(Math.max(along, 0), s.length);
+    let sum = 0;
+    for (let k = -4; k <= 4; k++) {
+      sum += sampleRelief(s.x + s.dx * (at + k * 90), s.z + s.dz * (at + k * 90)).elevation;
+    }
+    _strip.height = Math.max(sum / 9, 1.5);
+    return 1 - smoothstep(STRIP_APRON, STRIP_APRON + STRIP_SLOPE, d);
+  }
+  return 0;
+}
+
+/** Algeria as it is: streamed relief, with the finer Algiers data where it fits. */
+function realHeight(x: number, z: number, detail: number): number {
+  const fine = geo.baked ? algiersWeight(x, z) : 0;
+  let h = 0;
+  if (fine < 1) {
+    const level = stripHeight(x, z);
+    const r = sampleRelief(x, z);
+    // The coast is where the sea covers half of a sample. Salt lakes lie below
+    // sea level, but there is no water in them: keep them just above it.
+    h = Math.max(r.elevation, 1.5) * smoothstep(0.5, 0.15, r.sea) - 14 * smoothstep(0.5, 1, r.sea);
+    if (detail >= 1 && r.spread > 25) {
+      // Elevation data is 60 m apart: steep ground gets its crags back.
+      const rough = smoothstep(25, 110, r.spread) * Math.min(r.spread, 220) * 0.07;
+      h += rough * erodedFbm(x * 0.0052, z * 0.0052, 5, 1301) * (1 - smoothstep(0, 0.2, r.sea)) * (1 - level);
+    }
+    if (level > 0) h += (_strip.height - h) * level;
+  }
+  if (fine > 0) h += (algiersElevation(x, z) - h) * fine;
+  h += RIVER_WATER_Y;
+  return geo.baked ? carveRiver(x, z, h) : h;
+}
+
+function carveRiver(x: number, z: number, h: number): number {
   const river = riverStrength(z);
   if (river > 0) {
     const d = Math.abs(x - getRiverCenterX(z)) / getRiverHalfWidth(z);
@@ -353,7 +409,7 @@ export function sampleSunVisibility(
   let t = 60;
   for (let i = 0; i < 11; i++) {
     const ray = h + lift + rise * t;
-    if (ray > 1900) break;
+    if (ray > (geo.real ? 3100 : 1900)) break;
     const gap = ray - sampleTerrainHeight(x + ux * t, z + uz * t, 0);
     // Penumbra widens with distance to the occluder.
     const v = 0.5 + gap / (t * 0.09 + 14);
@@ -388,13 +444,21 @@ export function surfaceMasks(
   slope: number,
   nz: number,
 ): SurfaceMasks {
-  const real = nearAlgiers(z) ? algiersWeight(x, z) : 0;
+  const real = (geo.real ? geo.baked : nearAlgiers(z)) ? algiersWeight(x, z) : 0;
   if (real > 0.5) {
     const s = algiersShore(x, z);
     _masks.forest = smoothstep(0.28, 0.7, algiersGreen(x, z)) * smoothstep(15, 40, s);
     _masks.snow = 0;
     _masks.gravel = 1 - smoothstep(4, 22, s);
     _masks.dry = 0.6;
+    return _masks;
+  }
+  if (geo.real) {
+    const r = sampleRelief(x, z);
+    _masks.forest = smoothstep(0.3, 0.7, r.wood) * (1 - smoothstep(0.9, 1.3, slope));
+    _masks.snow = 0;
+    _masks.gravel = smoothstep(0.1, 0.4, r.sea);
+    _masks.dry = 0.7;
     return _masks;
   }
   const patch = gradNoise(x * 0.0021, z * 0.0021, 941);

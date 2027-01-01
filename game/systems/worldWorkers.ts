@@ -1,6 +1,10 @@
 import type { ScatterData, TileData } from "@/game/systems/worldTiles";
 import { quality } from "@/game/systems/quality";
-import type { WorldReply, WorldRequest } from "@/game/systems/world.worker";
+import type { WorldReply, WorldRequest, WorldUpdate } from "@/game/systems/world.worker";
+import { geo } from "@/game/systems/geo";
+import { addReliefSink, whenRelief } from "@/game/systems/reliefStream";
+import { currentFrame, onWorldChange } from "@/game/systems/world";
+import { SCENERY_CELL_SIZE } from "@/lib/constants";
 
 /**
  * Small priority-scheduled worker pool for world generation.
@@ -10,18 +14,21 @@ import type { WorldReply, WorldRequest } from "@/game/systems/world.worker";
  * own pool instance and disposes it on unmount.
  */
 type Job = {
-  request: WorldRequest;
+  request: Exclude<WorldRequest, WorldUpdate>;
   priority: number;
   resolve: (data: TileData | ScatterData) => void;
 };
 
 const IN_FLIGHT_PER_WORKER = 2;
+/** Sun rays and occlusion read the ground this far outside a tile (metres). */
+const LIGHT_REACH = 2200;
 
 export class WorldWorkerPool {
   private workers: { worker: Worker; busy: number }[] = [];
   private queue: Job[] = [];
   private pending = new Map<number, { job: Job; slot: number }>();
   private nextId = 1;
+  private readonly unsubscribe: (() => void)[] = [];
 
   constructor(count: number) {
     for (let i = 0; i < count; i++) {
@@ -43,6 +50,26 @@ export class WorldWorkerPool {
       };
       this.workers.push({ worker, busy: 0 });
     }
+    this.tell({ kind: "frame", frame: currentFrame() });
+    this.unsubscribe.push(
+      onWorldChange((frame) => {
+        // Replies already under way belong to the old world: nobody takes them.
+        this.queue = [];
+        this.pending.clear();
+        this.tell({ kind: "frame", frame });
+      }),
+      addReliefSink((tile) => this.tell({ kind: "relief", tile })),
+    );
+  }
+
+  private tell(update: WorldUpdate): void {
+    for (const w of this.workers) w.worker.postMessage(update);
+  }
+
+  /** Real ground can only be built once its relief has arrived. */
+  private onGround(x: number, z: number, size: number, run: () => void): void {
+    if (!geo.real) run();
+    else whenRelief(x - LIGHT_REACH, z - LIGHT_REACH, x + size + LIGHT_REACH, z + size + LIGHT_REACH, run);
   }
 
   get outstanding(): number {
@@ -56,8 +83,10 @@ export class WorldWorkerPool {
     priority: number,
     resolve: (d: TileData) => void,
   ): void {
-    this.push({ id: this.nextId++, kind: "tile", x, z, size }, priority, (d) =>
-      resolve(d as TileData),
+    this.onGround(x, z, size, () =>
+      this.push({ id: this.nextId++, kind: "tile", x, z, size }, priority, (d) =>
+        resolve(d as TileData),
+      ),
     );
   }
 
@@ -67,12 +96,16 @@ export class WorldWorkerPool {
     priority: number,
     resolve: (d: ScatterData) => void,
   ): void {
-    this.push({ id: this.nextId++, kind: "scatter", cx, cz }, priority, (d) =>
-      resolve(d as ScatterData),
+    const S = SCENERY_CELL_SIZE;
+    this.onGround(cx * S, cz * S, S, () =>
+      this.push({ id: this.nextId++, kind: "scatter", cx, cz }, priority, (d) =>
+        resolve(d as ScatterData),
+      ),
     );
   }
 
   dispose(): void {
+    for (const off of this.unsubscribe) off();
     for (const w of this.workers) w.worker.terminate();
     this.workers = [];
     this.queue = [];
@@ -80,7 +113,7 @@ export class WorldWorkerPool {
   }
 
   private push(
-    request: WorldRequest,
+    request: Job["request"],
     priority: number,
     resolve: Job["resolve"],
   ): void {

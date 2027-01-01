@@ -30,6 +30,8 @@ import {
   sampleSunVisibility,
   sampleTerrainHeight,
 } from "@/game/systems/proceduralWorld";
+import { geo } from "@/game/systems/geo";
+import { onWorldChange } from "@/game/systems/world";
 import { riverStrength } from "@/game/systems/algiers";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 
@@ -191,7 +193,12 @@ export function RiverWater() {
       }
     };
 
+    const offWorld = onWorldChange(() => {
+      firstRow = NaN;
+    });
     const unsub = registerFrameTask(FrameStage.WORLD, (state) => {
+      mesh.visible = geo.baked;
+      if (!mesh.visible) return;
       const snapped = Math.round(state.camera.position.z / SNAP) * 20;
       const start = snapped - Z_SEGS / 2;
       if (start !== firstRow) rebuild(start);
@@ -199,6 +206,7 @@ export function RiverWater() {
 
     return () => {
       unsub();
+      offWorld();
       h.remove(mesh);
       geometry.dispose();
       material.dispose();

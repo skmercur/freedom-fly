@@ -4,6 +4,7 @@ import {
   TREE_SPACING,
 } from "@/lib/constants";
 import { algiersWeight, nearAlgiers } from "@/game/systems/algiers";
+import { geo } from "@/game/systems/geo";
 import {
   hash2D,
   occlusionFromRings,
@@ -236,8 +237,8 @@ export function buildScatterCell(cx: number, cz: number): ScatterData {
   const per = Math.floor(S / TREE_SPACING);
   const pitch = S / per;
   const trees: number[][] = [];
-  // In the city trees only stand in its parks and woods.
-  const city = nearAlgiers(z0) && algiersWeight(x0 + S / 2, z0 + S / 2) > 0.3;
+  // In real places trees only stand where the map has woods and parks.
+  const city = geo.real || (nearAlgiers(z0) && algiersWeight(x0 + S / 2, z0 + S / 2) > 0.3);
   let minY = Infinity;
   let maxY = -Infinity;
 
@@ -289,9 +290,9 @@ export function buildScatterCell(cx: number, cz: number): ScatterData {
       const roll = hash2D(gi, gj, 12);
       const density = Math.max(m.forest, lone);
       if (roll > density + shrub || density + shrub < 0.01) continue;
-      if (Math.abs(x - 30) < 190 && Math.abs(z - 700) < 420) continue;
+      if (!geo.real && Math.abs(x - 30) < 190 && Math.abs(z - 700) < 420) continue;
       // Keep the approach from the valley clear, widening with distance.
-      if (z > 900 && z < 2600 && Math.abs(x) < 50 + (z - 900) * 0.1) continue;
+      if (!geo.real && z > 900 && z < 2600 && Math.abs(x) < 50 + (z - 900) * 0.1) continue;
       if (roll > density) {
         const s = 0.1 + hash2D(gi, gj, 13) * 0.14;
         const c = 2000 + Math.round(s * 100) + sunAt(x, z) * 0.99;
@@ -300,11 +301,11 @@ export function buildScatterCell(cx: number, cz: number): ScatterData {
       }
 
       // Broadleaf on low ground, spruce above; two spruce shapes.
-      const leafy = hash2D(gi, gj, 15) < (city ? 0.86 : 0.55) * (city ? 1 : Math.max(0, 1 - (h - 90) / 260));
+      const leafy = hash2D(gi, gj, 15) < (city ? (geo.real ? 0.7 : 0.86) : 0.55) * (city ? 1 : Math.max(0, 1 - (h - 90) / 260));
       const species = leafy ? 2 : hash2D(gi, gj, 16) < 0.55 ? 0 : 1;
       // Trees shrink toward the timberline and at forest edges.
       const vigour = 0.55 + 0.45 * Math.min(1, m.forest * 1.3);
-      const alt = Math.max(0.45, 1 - Math.max(0, h - 450) / 700);
+      const alt = geo.real ? 1 : Math.max(0.45, 1 - Math.max(0, h - 450) / 700);
       const scale = (0.62 + hash2D(gi, gj, 13) * 0.66) * vigour * alt;
       const code =
         species * 1000 + Math.round(scale * 100) + sunAt(x, z) * 0.99;

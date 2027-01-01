@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { CrashReason, GamePhase, SpawnPoint } from "@/types/game";
+import type { CrashReason, GamePhase, Place, SpawnPoint } from "@/types/game";
 import { resetInput } from "@/game/systems/input";
 
 interface GameState {
@@ -16,11 +16,13 @@ interface GameState {
   flightId: number;
   /** Where the current and next respawned flights begin. */
   spawnPoint: SpawnPoint;
+  /** The real place to start from, with `spawnPoint` "place". */
+  place: Place | null;
   /** The flight waits for the world around its start to load. */
   arriving: boolean;
 
   /** Menu → runway or air. The actual spawn is performed by <FlightRig>. */
-  start: (from?: SpawnPoint) => void;
+  start: (from?: SpawnPoint, place?: Place) => void;
   /** End of flight (ground impact, airframe failure): freeze + overlay. */
   crash: (reason?: CrashReason) => void;
   /** Put a fresh aircraft back in the air after a crash. */
@@ -41,15 +43,19 @@ export const useGameStore = create<GameState>((set, get) => ({
   started: false,
   flightId: 0,
   spawnPoint: "runway",
+  place: null,
   arriving: false,
 
-  start: (from) => {
+  start: (from, place) => {
     resetInput();
     set((s) => ({
       phase: "flying",
       started: true,
       flightId: s.flightId + 1,
       spawnPoint: from ?? s.spawnPoint,
+      place: place ?? s.place,
+      // A real place has to load; <FlightRig> clears this at once if it has.
+      arriving: (from ?? s.spawnPoint) === "place",
     }));
   },
 

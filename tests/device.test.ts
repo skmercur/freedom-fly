@@ -18,19 +18,32 @@ describe("device profile", () => {
 
 describe("adaptive resolution", () => {
   /** Run for some seconds with a frame rate that depends on the scale. */
-  const run = (fps: (scale: number) => number, seconds: number, min = 0.5) => {
+  const run = (fps: (scale: number, detail: number) => number, seconds: number, min = 0.5) => {
     const a = new AdaptiveResolution(min);
-    for (let t = 0; t < seconds * 1000; t += 1000 / fps(a.scale)) a.frame(t);
-    return a.scale;
+    for (let t = 0; t < seconds * 1000; t += 1000 / fps(a.scale, a.detail)) a.frame(t);
+    return a;
   };
-  it("keeps full resolution at 60 fps", () => expect(run(() => 60, 60)).toBe(1));
+  it("keeps full resolution at 60 fps", () => expect(run(() => 60, 60).scale).toBe(1));
   it("lowers it until the frame rate is good, within its limit", () => {
-    const scale = run((s) => Math.min(60, 30 / (s * s)), 60);
+    const { scale, detail } = run((s) => Math.min(60, 30 / (s * s)), 60);
+    expect(detail).toBe(1);
     expect(scale).toBeLessThan(0.9);
     expect(scale).toBeGreaterThanOrEqual(0.5);
   });
   it("does not blur the picture on a display capped at 30 Hz", () => {
-    expect(run(() => 30, 60)).toBeCloseTo(1);
+    const a = run(() => 30, 60);
+    expect(a.scale).toBeCloseTo(1);
+    expect(a.detail).toBeCloseTo(1);
+  });
+  it("simplifies the scene, not the picture, when the processor is too slow", () => {
+    const a = run((_, d) => 8 / d, 60);
+    expect(a.scale).toBeCloseTo(1);
+    expect(a.detail).toBeLessThan(0.6);
+  });
+  it("uses both when a phone is slow at everything", () => {
+    const a = run((s, d) => 7 / (s * s * d), 90);
+    expect(a.scale).toBe(0.5);
+    expect(a.detail).toBeLessThan(0.7);
   });
 });
 

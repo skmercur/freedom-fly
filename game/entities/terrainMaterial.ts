@@ -15,8 +15,11 @@ import {
   positionLocal,
   positionWorld,
   pow,
+  If,
   smoothstep,
+  step,
   struct,
+  uniform,
   texture,
   varying,
   vec2,
@@ -29,9 +32,15 @@ import { noiseTexture } from "@/game/effects/noiseTexture";
 import { quality } from "@/game/systems/quality";
 import { groundRect } from "@/game/systems/algiers";
 import { cityAlbedo, cityMask, cityShown } from "@/game/entities/cityGround";
+import {
+  algiersShown, everywhere, groundFar, groundNear, groundShown, roadsFar, roadsNear, roadsShown, type GroundClip,
+} from "@/game/entities/groundClip";
+import { EDGE_RANGE } from "@/game/entities/roadMaterials";
 import { ALGIERS_X, ALGIERS_Z } from "@/lib/constants";
 
 const Q = quality();
+/** Tiles split when closer than this many times their size. */
+export const terrainSplit = uniform(Q.terrainSplit);
 
 /** Layer order inside the stacked terrain texture strips. */
 const LAYER = { grass: 0, forest: 1, rock: 2, gravel: 3, dry: 4, snow: 5 } as const;
@@ -115,7 +124,7 @@ export function createTerrainMaterial(
 
   // This tile's parent takes over at SPLIT * parentSize; finish morphing there.
   const world0 = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz;
-  const range = morph.w.mul(2 * Q.terrainSplit);
+  const range = morph.w.mul(terrainSplit.mul(2));
   const t = clamp(
     world0.distance(cameraPosition).div(range).sub(0.72).div(0.25),
     0,
@@ -152,7 +161,12 @@ export function createTerrainMaterial(
     .sub(vec2(ALGIERS_X + groundRect.x, ALGIERS_Z + groundRect.z))
     .div(vec2(groundRect.w, groundRect.h));
   const cityEdge = cityUv.min(cityUv.oneMinus()).mul(vec2(groundRect.w, groundRect.h));
-  const cityT = smoothstep(0, 420, cityEdge.x.min(cityEdge.y)).mul(cityShown);
+  const cityT = smoothstep(0, 420, cityEdge.x.min(cityEdge.y)).mul(cityShown).mul(algiersShown);
+  /** 1 well inside a ground texture, 0 at its edge. */
+  const within = (clip: GroundClip) => {
+    const d = clip.uv(wp.xz).sub(0.5).abs();
+    return smoothstep(0.5, 0.44, max(d.x, d.y));
+  };
 
   const surface = Fn(() => {
     const N = normalize(vNormal).toVar();
@@ -277,30 +291,67 @@ export function createTerrainMaterial(
     det.z.assign(mix(det.z, 0.55, snowT));
 
     // --- Algiers -------------------------------------------------------------
-    const photo = cityAlbedo.sample(cityUv).rgb.mul(0.58);
-    const street = cityMask.sample(cityUv);
-    const planted = smoothstep(0.004, 0.03, photo.g.sub(photo.r.mul(0.98)));
-    const grit = gravelA.g.div(0.325).mul(0.55).add(0.45);
-    const leaf = grassA.g.div(0.122);
-    const ground = photo.mul(mix(float(1), mix(grit, leaf, planted), near.mul(0.85).add(0.1))).toVar();
-    // Where the picture shows water, the ground is a quay or a rocky shore.
-    const wet = smoothstep(0, 0.012, photo.b.sub(photo.r)).mul(smoothstep(88, 80, wp.y));
-    ground.assign(mix(ground, vec3(0.2, 0.19, 0.17).mul(grit).mul(meso.r.mul(0.6).add(0.7)), wet));
-    // Dark ground is scrub: the picture is too coarse to show its green.
-    const scrub = smoothstep(0.075, 0.03, photo.g).mul(wet.oneMinus()).mul(0.7);
-    ground.assign(mix(ground, grass.mul(0.72), scrub));
-    ground.assign(mix(ground, forest.mul(1.3), forestT.mul(0.85)));
-    const edge = street.r.mul(255).sub(128).div(7.9).toVar();
-    const crisp = smoothstep(2600, 900, dist);
-    const kerb = smoothstep(-2.5, -2.1, edge).mul(crisp);
-    const lane = smoothstep(-0.55, 0.45, edge).mul(crisp);
-    ground.assign(mix(ground, vec3(0.36, 0.345, 0.32).mul(grit), kerb.mul(0.75)));
-    ground.assign(mix(ground, vec3(0.088, 0.088, 0.092).mul(micro.g.mul(0.5).add(0.75)), lane));
-    ground.mulAssign(street.g.mul(0.75).add(0.25));
-    const built = cityT.mul(rockT.mul(0.6).oneMinus()).toVar();
-    col.assign(mix(col, ground, built));
-    nrm.assign(normalize(mix(nrm, N, built.mul(0.75))));
-    det.z.assign(mix(det.z, 0.88, built));
+    // Skipped as a whole in the home valley, which phones notice.
+    If(cityShown.mul(algiersShown).add(groundShown).add(roadsShown).greaterThan(0), () => {
+      // Elsewhere in Algeria both come from the live map.
+      const wide = vec4(0).toVar();
+      const close = vec4(0).toVar();
+      If(groundShown.greaterThan(0), () => {
+        wide.assign(groundFar.sample(xz));
+        close.assign(groundNear.sample(xz));
+      });
+      const live = mix(wide.rgb, close.rgb.div(max(close.a, 0.01)), close.a.mul(within(groundNear)));
+      const liveT = max(wide.a.mul(within(groundFar)), close.a.mul(within(groundNear))).mul(groundShown).toVar();
+      const photo = mix(pow(live, vec3(2.2)), cityAlbedo.sample(cityUv).rgb, cityT).mul(0.58).toVar();
+      const street = mix(vec4(0, 1, 1, 1), cityMask.sample(cityUv), cityT).toVar();
+      const planted = smoothstep(0.004, 0.03, photo.g.sub(photo.r.mul(0.98)));
+      const grit = gravelA.g.div(0.325).mul(0.55).add(0.45);
+      const leaf = grassA.g.div(0.122);
+      const ground = photo.mul(mix(float(1), mix(grit, leaf, planted), near.mul(0.85).add(0.1))).toVar();
+      // Where the picture shows water, the ground is a quay or a rocky shore.
+      const wet = smoothstep(0, 0.012, photo.b.sub(photo.r)).mul(smoothstep(88, 80, wp.y));
+      ground.assign(mix(ground, vec3(0.2, 0.19, 0.17).mul(grit).mul(meso.r.mul(0.6).add(0.7)), wet));
+      // Dark ground is scrub: the picture is too coarse to show its green.
+      const scrub = smoothstep(0.075, 0.03, photo.g).mul(wet.oneMinus()).mul(0.7);
+      ground.assign(mix(ground, grass.mul(0.72), scrub));
+      ground.assign(mix(ground, forest.mul(1.3), forestT.mul(0.85)));
+      // Far streets of Algiers, from its baked map.
+      const edge = street.r.mul(255).sub(128).div(7.9).toVar();
+      const roadsIn = within(roadsFar).mul(roadsShown).mul(max(everywhere, step(0.5, cityT))).toVar();
+      const crisp = smoothstep(2600, 900, dist).mul(roadsIn.oneMinus());
+      const kerb = smoothstep(-2.5, -2.1, edge).mul(crisp);
+      const lane = smoothstep(-0.55, 0.45, edge).mul(crisp);
+      ground.assign(mix(ground, vec3(0.36, 0.345, 0.32).mul(grit), kerb.mul(0.75)));
+      ground.assign(mix(ground, vec3(0.088, 0.088, 0.092).mul(micro.g.mul(0.5).add(0.75)), lane));
+      const built = max(cityT, liveT).mul(rockT.mul(mix(float(0.6), float(0.35), everywhere)).oneMinus()).toVar();
+      col.assign(mix(col, ground, built));
+
+      // --- Streets, drawn by LiveMap ---------------------------------------------
+      const road = vec4(0).toVar();
+      If(roadsShown.greaterThan(0), () => {
+        road.assign(mix(roadsFar.sample(xz), roadsNear.sample(xz), within(roadsNear)));
+      });
+      const inset = road.r.sub(0.5).mul(EDGE_RANGE * 2);
+      const surfaceT = smoothstep(0.3, 0.7, road.b.div(0.14)).mul(smoothstep(-0.5, 0.15, inset)).mul(roadsIn).toVar();
+      // Worn asphalt: patches, oil and dust, and a fine grain up close.
+      const grain = mix(float(1), noise.sample(xz.div(2.3)).g.mul(0.5).add(0.75), smoothstep(160, 20, dist));
+      const wear = micro.g.mul(0.34).add(noise.sample(xz.div(9.7)).r.mul(0.3)).add(0.68).mul(grain);
+      const asphalt = mix(vec3(0.2, 0.192, 0.18), vec3(0.062, 0.063, 0.067), smoothstep(0.3, 0.95, road.b)).mul(wear);
+      const dirt = vec3(0.34, 0.265, 0.18).mul(grit).mul(wear);
+      const paving = vec3(0.33, 0.315, 0.29).mul(grit.mul(0.5).add(0.5));
+      // A pale kerbstone, and the gutter's shadow beside it.
+      const gutter = smoothstep(0.9, 0.1, inset).mul(road.a).mul(0.35).oneMinus();
+      const kerbstone = smoothstep(-0.5, -0.3, inset).mul(smoothstep(0.1, -0.1, inset)).mul(road.a);
+      col.assign(mix(col, mix(paving, vec3(0.46, 0.45, 0.43), kerbstone.mul(0.7)), road.a.mul(roadsIn).mul(0.85)));
+      const paved = smoothstep(0.24, 0.32, road.b);
+      col.assign(mix(col, mix(dirt, asphalt.mul(gutter), paved), surfaceT));
+      col.assign(mix(col, vec3(0.6, 0.6, 0.58).mul(wear.mul(0.35).add(0.68)), road.g.mul(surfaceT).mul(0.9)));
+      nrm.assign(normalize(mix(nrm, N, surfaceT)));
+      det.z.assign(mix(det.z, mix(float(0.95), float(0.78), paved), surfaceT));
+      col.mulAssign(mix(float(1), street.g.mul(0.75).add(0.25), cityT));
+      nrm.assign(normalize(mix(nrm, N, built.mul(0.75))));
+      det.z.assign(mix(det.z, 0.88, built));
+    });
 
     return Surface(col, nrm, det.z);
   });

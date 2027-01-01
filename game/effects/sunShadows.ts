@@ -25,15 +25,20 @@ import { quality } from "@/game/systems/quality";
  *   far       the same plus impostor trees, over a wide area at low resolution.
  *             Redrawn every few frames: nothing out there moves quickly.
  *
+ * Phones do without the near map.
+ *
  * Separate casters mean nothing is drawn twice at high resolution, and the maps
  * combine with a plain minimum. Terrain shadowing itself is baked per tile.
  */
 export const ShadowLayer = { AIRCRAFT: 1, NEAR: 2, FAR: 3 } as const;
 
+const S = quality().shadows;
+
 /** Make an object cast into the given maps (it stays visible on layer 0). */
 export function castInto(object: THREE.Object3D, ...layers: number[]): void {
   object.castShadow = layers.length > 0;
-  for (const l of layers) object.layers.enable(l);
+  // Without a near map, its casters go into the far one.
+  for (const l of layers) object.layers.enable(l === ShadowLayer.NEAR && !S.nearMap ? ShadowLayer.FAR : l);
 }
 
 interface CascadeSpec {
@@ -47,11 +52,10 @@ interface CascadeSpec {
   radius: number;
 }
 
-const S = quality().shadows;
 const SPECS: Record<"aircraft" | "near" | "far", CascadeSpec> = {
   aircraft: { layer: ShadowLayer.AIRCRAFT, extent: 8, mapSize: S.aircraftMap, bias: -0.00004, normalBias: 0.025, radius: 2 },
   near: { layer: ShadowLayer.NEAR, extent: S.nearExtent, mapSize: S.nearMap, bias: -0.0002, normalBias: 0.2, radius: 1.8 },
-  far: { layer: ShadowLayer.FAR, extent: 720, mapSize: S.farMap, bias: -0.0006, normalBias: 1, radius: 1.4 },
+  far: { layer: ShadowLayer.FAR, extent: S.farExtent, mapSize: S.farMap, bias: -0.0006, normalBias: 1, radius: 1.4 },
 };
 const LIGHT_DISTANCE = 600;
 const LIGHT_FAR = 2200;
@@ -123,21 +127,21 @@ type ShadowFilter = (shadow: Node<"float">) => Node<"float">;
 
 export class SunShadowNode extends ShadowBaseNode {
   private readonly aircraft: Cascade;
-  private readonly near: Cascade;
+  private readonly near: Cascade | null;
   private readonly far: Cascade;
   private frame = 0;
 
   constructor(light: THREE.DirectionalLight) {
     super(light);
     this.aircraft = new Cascade(light, SPECS.aircraft);
-    this.near = new Cascade(light, SPECS.near);
+    this.near = S.nearMap ? new Cascade(light, SPECS.near) : null;
     this.far = new Cascade(light, SPECS.far);
     this.far.light.shadow.autoUpdate = false;
     for (const c of this.cascades()) light.parent?.add(c.light, c.light.target);
   }
 
   private cascades(): Cascade[] {
-    return [this.aircraft, this.near, this.far];
+    return this.near ? [this.aircraft, this.near, this.far] : [this.aircraft, this.far];
   }
 
   /**
@@ -155,7 +159,7 @@ export class SunShadowNode extends ShadowBaseNode {
     this.aircraft.aim(aircraft.x, aircraft.y, aircraft.z);
     // The sun is half a degree wide: shadows blur with distance to the ground.
     this.aircraft.light.shadow.radius = SPECS.aircraft.radius + Math.min(8, altitude * 0.06);
-    this.near.aim(near.x, near.y, near.z);
+    this.near?.aim(near.x, near.y, near.z);
     if (this.frame++ % S.farInterval === 0) {
       this.far.aim(far.x, far.y, far.z);
       this.far.light.shadow.needsUpdate = true;
@@ -171,7 +175,7 @@ export class SunShadowNode extends ShadowBaseNode {
     return Fn(() => {
       const open = filter ? filter(float(1)) : float(1);
       const wide = mix(this.far.node, open, smoothstep(0.82, 0.98, this.far.edge()));
-      const world = mix(this.near.node, wide, smoothstep(0.84, 0.97, this.near.edge()));
+      const world = this.near ? mix(this.near.node, wide, smoothstep(0.84, 0.97, this.near.edge())) : wide;
       return min(this.aircraft.node, world);
     })() as unknown as Node;
   }

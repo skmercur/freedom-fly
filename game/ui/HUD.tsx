@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { flight } from "@/game/systems/flight";
 import { steadyWind } from "@/game/systems/wind";
+import { geo } from "@/game/systems/geo";
+import { nearestAirport } from "@/game/systems/places";
 import { homeBase } from "@/game/systems/homeBase";
 import { cullingStats } from "@/game/systems/culling";
 import { FLAP_NOTCH_DEG } from "@/lib/constants";
@@ -13,8 +15,16 @@ import { useSettingsStore } from "@/stores/settingsStore";
 /** World units are ~metres; convert for aviation-style instruments. */
 const MS_TO_KT = 1.94384;
 const M_TO_FT = 3.28084;
+/** Time between two updates of the instruments (milliseconds). */
+const REFRESH_MS = 48;
 
 const _fwd = new THREE.Vector3();
+
+/** Text that has not changed must not cost the browser a new layout. */
+function write(ref: React.RefObject<HTMLElement | null>, text: string): void {
+  const el = ref.current;
+  if (el && el.textContent !== text) el.textContent = text;
+}
 
 function Gauge({
   label,
@@ -65,6 +75,8 @@ export function HUD() {
   const fpsRef = useRef<HTMLSpanElement>(null);
   const vsRef = useRef<HTMLSpanElement>(null);
   const homeArrowRef = useRef<HTMLSpanElement>(null);
+  const homeNameRef = useRef<HTMLDivElement>(null);
+  const creditRef = useRef<HTMLDivElement>(null);
   const homeDistRef = useRef<HTMLSpanElement>(null);
   const gearWarnRef = useRef<HTMLDivElement>(null);
   const cullRef = useRef<HTMLDivElement>(null);
@@ -72,66 +84,67 @@ export function HUD() {
   useEffect(() => {
     let raf = 0;
     let frames = 0;
+    let target: { x: number; z: number } = homeBase;
+    let targetAge = 0;
     let fpsWindowStart = performance.now();
+    let drawn = 0;
     const tick = () => {
+      raf = requestAnimationFrame(tick);
       frames++;
       const now = performance.now();
+      // New text makes the browser lay out and paint; nobody reads faster than this.
+      if (now - drawn < REFRESH_MS) return;
+      drawn = now;
       if (now - fpsWindowStart >= 500) {
-        if (fpsRef.current)
-          fpsRef.current.textContent = Math.round(
+        write(fpsRef, Math.round(
             (frames * 1000) / (now - fpsWindowStart),
-          ).toString();
+          ).toString());
         if (cullRef.current) {
-          cullRef.current.textContent = `LOD ${cullingStats.lod0}/${cullingStats.lod1}/${cullingStats.lod2} · IMP ${cullingStats.impostors} · CULL F:${cullingStats.frustumCulled} O:${cullingStats.occlusionCulled}`;
+          write(cullRef, `LOD ${cullingStats.lod0}/${cullingStats.lod1}/${cullingStats.lod2} · IMP ${cullingStats.impostors} · CULL F:${cullingStats.frustumCulled} O:${cullingStats.occlusionCulled}`);
         }
         frames = 0;
         fpsWindowStart = now;
       }
-      if (speedRef.current)
-        speedRef.current.textContent = Math.round(
+      write(speedRef, Math.round(
           flight.airspeed * MS_TO_KT,
-        ).toString();
-      if (altRef.current)
-        altRef.current.textContent = Math.max(
+        ).toString());
+      write(altRef, Math.max(
           0,
           Math.round(flight.altitude * M_TO_FT),
-        ).toString();
-      if (thrRef.current)
-        thrRef.current.textContent = Math.round(flight.throttle * 100).toString();
-      if (gRef.current)
-        gRef.current.textContent = flight.gForce.toFixed(1);
-      if (flapsRef.current)
-        flapsRef.current.textContent =
-          FLAP_NOTCH_DEG[flight.flapNotch].toString();
-      if (gearRef.current)
-        gearRef.current.textContent =
-          flight.gear > 0.95 ? "DN" : flight.gear < 0.05 ? "UP" : "TR";
+        ).toString());
+      write(thrRef, Math.round(flight.throttle * 100).toString());
+      write(gRef, flight.gForce.toFixed(1));
+      write(flapsRef, FLAP_NOTCH_DEG[flight.flapNotch].toString());
+      write(gearRef, flight.gear > 0.95 ? "DN" : flight.gear < 0.05 ? "UP" : "TR");
       const settings = useSettingsStore.getState();
-      if (windLevelRef.current)
-        windLevelRef.current.textContent = WIND_LABELS[settings.windLevel];
-      if (lightsRef.current)
-        lightsRef.current.textContent = LIGHT_LABELS[settings.lights];
-      if (windSpeedRef.current)
-        windSpeedRef.current.textContent = Math.round(
+      write(windLevelRef, WIND_LABELS[settings.windLevel]);
+      write(lightsRef, LIGHT_LABELS[settings.lights]);
+      write(windSpeedRef, Math.round(
           steadyWind.length() * MS_TO_KT,
-        ).toString();
+        ).toString());
       if (windArrowRef.current) {
         _fwd.set(0, 0, -1).applyQuaternion(flight.renderQuaternion);
         const heading = Math.atan2(-_fwd.x, -_fwd.z);
         const windTo = Math.atan2(-steadyWind.x, -steadyWind.z);
         windArrowRef.current.style.transform = `rotate(${windTo - heading}rad)`;
       }
-      if (vsRef.current)
-        vsRef.current.textContent = (
+      write(vsRef, (
           Math.round((flight.velocity.y * M_TO_FT * 60) / 50) * 50
-        ).toString();
+        ).toString());
       if (homeArrowRef.current && homeDistRef.current) {
-        const dx = homeBase.x - flight.renderPosition.x;
-        const dz = homeBase.z - flight.renderPosition.z;
+        if (targetAge-- <= 0) {
+          targetAge = 20;
+          const near = geo.real ? nearestAirport(flight.renderPosition.x, flight.renderPosition.z) : null;
+          target = near ?? homeBase;
+          write(homeNameRef, near ? `${near.airport.name} airport` : "Airfield");
+          if (creditRef.current) creditRef.current.hidden = !geo.real;
+        }
+        const dx = target.x - flight.renderPosition.x;
+        const dz = target.z - flight.renderPosition.z;
         _fwd.set(0, 0, -1).applyQuaternion(flight.renderQuaternion);
         const turn = Math.atan2(-_fwd.x, -_fwd.z) - Math.atan2(-dx, -dz);
         homeArrowRef.current.style.transform = `rotate(${turn}rad)`;
-        homeDistRef.current.textContent = (Math.hypot(dx, dz) / 1000).toFixed(1);
+        write(homeDistRef, (Math.hypot(dx, dz) / 1000).toFixed(1));
       }
       if (gearWarnRef.current) {
         const landing =
@@ -145,7 +158,7 @@ export function HUD() {
         const t = Math.floor(flight.flightTime);
         const m = Math.floor(t / 60);
         const s = (t % 60).toString().padStart(2, "0");
-        timeRef.current.textContent = `${m}:${s}`;
+        write(timeRef, `${m}:${s}`);
       }
       if (stallRef.current)
         stallRef.current.style.opacity = flight.stalling ? "1" : "0";
@@ -153,7 +166,6 @@ export function HUD() {
         stressRef.current.style.opacity = flight.overLimit ? "1" : "0";
       if (groundRef.current)
         groundRef.current.style.opacity = flight.grounded ? "1" : "0";
-      raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
@@ -183,7 +195,7 @@ export function HUD() {
           <span ref={windSpeedRef}>0</span>
           <span className="ml-1 font-medium text-white/85">kt</span>
         </div>
-        <div className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/85">
+        <div ref={homeNameRef} className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/85">
           Airfield
         </div>
         <div className="font-mono text-sm font-bold tabular-nums text-white/75 drop-shadow">
@@ -217,7 +229,7 @@ export function HUD() {
       <div
         ref={stallRef}
         style={{ opacity: 0, transition: "opacity 120ms" }}
-        className="absolute left-1/2 top-24 whitespace-nowrap upright:top-64 -translate-x-1/2 rounded-lg border border-red-400/40 bg-red-500/20 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-red-200 backdrop-blur"
+        className="absolute left-1/2 top-24 whitespace-nowrap upright:top-64 -translate-x-1/2 rounded-lg border border-red-400/40 bg-red-500/20 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-red-200"
       >
         Stall — lower the nose
       </div>
@@ -235,7 +247,7 @@ export function HUD() {
       <div
         ref={stressRef}
         style={{ opacity: 0, transition: "opacity 120ms" }}
-        className="absolute left-1/2 top-48 whitespace-nowrap upright:top-88 -translate-x-1/2 rounded-lg border border-amber-300/40 bg-amber-400/15 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-amber-100 backdrop-blur"
+        className="absolute left-1/2 top-48 whitespace-nowrap upright:top-88 -translate-x-1/2 rounded-lg border border-amber-300/40 bg-amber-400/15 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-amber-100"
       >
         Overstress — ease off
       </div>
@@ -244,7 +256,7 @@ export function HUD() {
       <div
         ref={groundRef}
         style={{ opacity: 0, transition: "opacity 200ms" }}
-        className="absolute bottom-28 left-1/2 -translate-x-1/2 rounded-lg bg-black/30 px-4 py-1.5 text-center text-xs uppercase tracking-widest text-white/70 backdrop-blur touch:bottom-16 touch:w-max touch:max-w-64 touch:bg-black/45 touch:text-sm touch:normal-case touch:tracking-normal touch:text-white upright:bottom-[21rem]"
+        className="absolute bottom-28 left-1/2 -translate-x-1/2 rounded-lg bg-black/30 px-4 py-1.5 text-center text-xs uppercase tracking-widest text-white/70 touch:bottom-16 touch:w-max touch:max-w-64 touch:bg-black/45 touch:text-sm touch:normal-case touch:tracking-normal touch:text-white upright:bottom-[21rem]"
       >
         <span className="touch:hidden">
           Full throttle (4), then pull up at 75 kt. Idle (1) brakes.
@@ -253,6 +265,14 @@ export function HUD() {
           Throttle to the top. At 75 kt, slide the stick up. Throttle down to
           brake.
         </span>
+      </div>
+
+      <div
+        ref={creditRef}
+        hidden
+        className="absolute inset-x-0 bottom-0 text-center text-[9px] leading-tight text-white/75"
+      >
+        OpenFreeMap © OpenMapTiles, data from OpenStreetMap. Sentinel-2 cloudless by EOX.
       </div>
 
       {/* Top-right: fps + culling/LOD stats + pause hint */}

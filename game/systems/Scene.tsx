@@ -9,6 +9,7 @@ import { Terrain } from "@/game/entities/Terrain";
 import { RiverWater } from "@/game/entities/RiverWater";
 import { Sea } from "@/game/entities/Sea";
 import { City } from "@/game/entities/City";
+import { LiveMap } from "@/game/entities/LiveMap";
 import { Scenery } from "@/game/entities/Scenery";
 import { Runway } from "@/game/entities/Runway";
 import { Wreckage } from "@/game/entities/Wreckage";
@@ -53,6 +54,7 @@ export function Scene() {
       <RiverWater />
       <Sea />
       <City />
+      <LiveMap />
       <Runway />
       <Scenery />
       <Clouds />

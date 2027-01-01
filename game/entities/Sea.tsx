@@ -10,6 +10,10 @@ import {
 import { ALGIERS_X, ALGIERS_Z } from "@/lib/constants";
 import { cloudShadow, groundWind } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
+import { algiersShown } from "@/game/entities/groundClip";
+import { geo } from "@/game/systems/geo";
+import { sampleRelief } from "@/game/systems/relief";
+import { onWorldChange } from "@/game/systems/world";
 import { groundRect, outerShore, shoreGrid } from "@/game/systems/algiers";
 import { SEA_Y } from "@/game/systems/cityLayout";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
@@ -21,6 +25,21 @@ const SEGMENTS = 96;
 const SNAP = 400;
 /** Drawn when the camera is less than this far south of the city centre. */
 const SHOW = 20000;
+
+/** Water counts as open sea where no finer coast is known (metres from shore). */
+const OPEN = -70;
+/** The view reaches this far for real water (metres). */
+const SEARCH = 20000;
+
+/** Is there sea anywhere on the relief around a point? */
+function seaNear(x: number, z: number): boolean {
+  for (let j = -SEARCH; j <= SEARCH; j += SEARCH / 5) {
+    for (let i = -SEARCH; i <= SEARCH; i += SEARCH / 5) {
+      if (sampleRelief(x + i, z + j).sea > 0.5) return true;
+    }
+  }
+  return false;
+}
 
 function shoreTexture(): THREE.DataTexture {
   const { values, w, h } = shoreGrid;
@@ -51,7 +70,7 @@ function createSeaMaterial(shore: THREE.DataTexture): MeshPhysicalNodeMaterial {
       max(local.y.sub(south), 0),
     ).length();
     const outer = varying(attribute<"float">("aShore", "float"));
-    return mix(real, outer, smoothstep(0, 2600, out)).negate();
+    return mix(outer, mix(real, outer, smoothstep(0, 2600, out)), algiersShown).negate();
   })().toVar();
 
   const swell = (size: number, speed: number, turn: number) => {
@@ -130,21 +149,26 @@ export function Sea() {
     mesh.visible = false;
     h.add(mesh);
 
+    const offWorld = onWorldChange(() => mesh.position.setX(Infinity));
+    let real = false;
+    let frame = 0;
     const unsub = registerFrameTask(FrameStage.WORLD, (state) => {
       const p = state.camera.position;
-      mesh.visible = p.z < ALGIERS_Z + SHOW;
+      if (geo.real && frame++ % 60 === 0) real = seaNear(p.x, p.z);
+      mesh.visible = geo.real ? real : p.z < ALGIERS_Z + SHOW;
       if (!mesh.visible) return;
       const x = Math.round(p.x / SNAP) * SNAP;
       const z = Math.round(p.z / SNAP) * SNAP;
       if (x === mesh.position.x && z === mesh.position.z) return;
       mesh.position.set(x, SEA_Y, z);
       for (let i = 0; i < row * row; i++) {
-        shoreAttr.array[i] = outerShore(x + position.getX(i), z + position.getZ(i));
+        shoreAttr.array[i] = geo.real ? OPEN : outerShore(x + position.getX(i), z + position.getZ(i));
       }
       shoreAttr.needsUpdate = true;
     });
     return () => {
       unsub();
+      offWorld();
       h.remove(mesh);
       geometry.dispose();
       material.dispose();

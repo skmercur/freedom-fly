@@ -4,13 +4,23 @@ import { useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
-import { AdaptiveResolution } from "@/game/systems/adaptiveResolution";
+import { AdaptiveResolution, setSceneDetail } from "@/game/systems/adaptiveResolution";
 import { flight } from "@/game/systems/flight";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { quality } from "@/game/systems/quality";
 import { Scene } from "@/game/systems/Scene";
 import { useGameStore } from "@/stores/gameStore";
 import { COLORS, FOV_BASE, TONE_EXPOSURE } from "@/lib/constants";
+
+/**
+ * Three's WebGL2 fallback has no entry for `MaxEquation` and passes undefined
+ * instead. The street textures merge roads with it (roadMaterials.ts).
+ */
+function addMaxBlending(context: unknown): void {
+  if (!(context instanceof WebGL2RenderingContext)) return;
+  const set = context.blendEquationSeparate.bind(context);
+  context.blendEquationSeparate = (rgb?: number, alpha?: number) => set(rgb ?? context.MAX, alpha ?? context.MAX);
+}
 
 /**
  * WebGL**GPU** canvas.
@@ -34,8 +44,9 @@ export function GameCanvas() {
     return registerFrameTask(FrameStage.EFFECTS, () => {
       // The first seconds of a flight still stream in the world.
       if (useGameStore.getState().phase !== "flying" || flight.flightTime < 3) return;
-      const next = resolution.frame(performance.now());
-      if (next !== null) setScale(next);
+      if (!resolution.frame(performance.now())) return;
+      setScale(resolution.scale);
+      setSceneDetail(resolution.detail);
     });
   }, [q]);
 
@@ -56,6 +67,7 @@ export function GameCanvas() {
           powerPreference: "high-performance",
         });
         await renderer.init();
+        addMaxBlending(renderer.getContext());
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = TONE_EXPOSURE;
         renderer.setClearColor(new THREE.Color(COLORS.skyHorizon));

@@ -31,4 +31,14 @@ export type LightMode = "all" | "nav" | "off";
 export type GraphicsMode = "auto" | "light" | "full";
 
 /** Where a flight begins. */
-export type SpawnPoint = "runway" | "air" | "algiers";
+export type SpawnPoint = "runway" | "air" | "place";
+
+/** A real place in Algeria. */
+export interface Place {
+  id: string;
+  name: string;
+  /** Airport name, or the Arabic name of a town. */
+  note: string;
+  lat: number;
+  lon: number;
+}

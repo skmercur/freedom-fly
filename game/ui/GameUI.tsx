@@ -50,7 +50,7 @@ function CrashOverlay() {
       animate={{ opacity: 1, transition: { delay: 1.1, duration: 0.35 } }}
       exit={{ opacity: 0, transition: { duration: 0.15 } }}
     >
-      <div className="pointer-events-auto flex items-center gap-6 rounded-2xl border border-white/10 bg-black/60 py-3 pr-3 pl-6 backdrop-blur">
+      <div className="pointer-events-auto flex items-center gap-6 rounded-2xl border border-white/10 bg-black/60 py-3 pr-3 pl-6">
         <div>
           <div className="text-lg font-bold tracking-tight text-white">
             {text.title}

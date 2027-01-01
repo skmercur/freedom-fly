@@ -3,11 +3,15 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { Aircraft } from "@/game/entities/Aircraft";
-import { flight, resetFlight, stepFlight } from "@/game/systems/flight";
+import { flight, resetFlight, stepFlight, syncRenderPose } from "@/game/systems/flight";
 import { resolveGroundContact } from "@/game/systems/groundContact";
 import { initPhysics, teleportBody } from "@/game/systems/physics";
 import { groundHeightAt, terrainReady } from "@/game/systems/terrain";
-import { cityReady } from "@/game/systems/cityState";
+import { cityReady, liveMapReady } from "@/game/systems/cityState";
+import { ALGIERS_FRAME, geo, latToZ, lonToX, xToLon, zToLat } from "@/game/systems/geo";
+import { airportOf, between, frameAround, fromAnchor, FRAME_REACH } from "@/game/systems/places";
+import { whenRelief } from "@/game/systems/reliefStream";
+import { enterWorld, HOME_WORLD } from "@/game/systems/world";
 import { atcCrash, resetAtc, stepAtc } from "@/game/systems/atc";
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
 import { gamepadConfirm, pollGamepad } from "@/game/systems/gamepad";
@@ -18,14 +22,18 @@ import { endWreck, startWreck, stepWreck, wreck } from "@/game/systems/wreckage"
 import { CABIN } from "@/game/systems/wreckParts";
 import { hitsTree } from "@/game/systems/obstacles";
 import { RIVER_WATER_Y } from "@/game/systems/proceduralWorld";
+import { cloudLift } from "@/game/effects/atmosphere";
 import { addTrauma, stepTrauma } from "@/game/effects/shake";
 import { audio } from "@/lib/audio";
 import { useGameStore } from "@/stores/gameStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import type { CrashReason, GamePhase } from "@/types/game";
+import type { CrashReason, GamePhase, Place } from "@/types/game";
 import {
   AIR_START,
   ALGIERS_START,
+  ALGIERS_X,
+  ALGIERS_Z,
+  CITY_LOAD_DISTANCE,
   CAMERA_DISTANCE,
   CAMERA_HEIGHT,
   CAMERA_LOOK_AHEAD,
@@ -37,6 +45,7 @@ import {
   GROUND_CLEARANCE,
   RESPAWN_DELAY,
   RUNWAY_START,
+  TOWN_START,
   STALL_BUFFET,
   WRECK_CAMERA_DISTANCE,
   WRECK_CAMERA_HEIGHT,
@@ -97,11 +106,69 @@ let arrivingSince = 0;
 /** Fly anyway after this long (milliseconds). */
 const ARRIVAL_TIMEOUT = 25000;
 
+/** False until the ground under a start in the real world is known. */
+let placed = true;
+
+/** Put the aircraft at a real place, as soon as its relief has arrived. */
+function spawnAt(place: Place): void {
+  const airport = airportOf(place.id);
+  let x: number, z: number, heading: number;
+  if (airport) {
+    const [lat1, lon1, lat2, lon2] = airport.runway;
+    const dx = lonToX(lon2) - lonToX(lon1);
+    const dz = latToZ(lat2) - latToZ(lat1);
+    const length = Math.hypot(dx, dz);
+    x = lonToX(lon1) + (dx / length) * TOWN_START.runwayOffset;
+    z = latToZ(lat1) + (dz / length) * TOWN_START.runwayOffset;
+    heading = Math.atan2(-dx, -dz);
+  } else if (between(place.lat, place.lon, ALGIERS_FRAME.lat, ALGIERS_FRAME.lon) < 3000) {
+    ({ x, z, heading } = ALGIERS_START);
+  } else {
+    // South of the town with the sun behind, looking at it.
+    x = lonToX(place.lon) + TOWN_START.east;
+    z = latToZ(place.lat) + TOWN_START.south;
+    heading = Math.atan2(TOWN_START.east, TOWN_START.south);
+  }
+  const put = () => {
+    let ground = groundHeightAt(x, z);
+    cloudLift.value = Math.max(0, ground - RIVER_WATER_Y - 150);
+    if (airport) _spawn.set(x, ground + GROUND_CLEARANCE, z);
+    else {
+      // Clear of whatever stands on the way.
+      for (let d = 400; d <= 4000; d += 400) {
+        ground = Math.max(ground, groundHeightAt(x - Math.sin(heading) * d, z - Math.cos(heading) * d));
+      }
+      _spawn.set(x, ground + TOWN_START.altitude, z);
+    }
+    resetFlight(_spawn, heading, airport ? 0 : TOWN_START.speed);
+    cameraCut = true;
+    placed = true;
+  };
+  placed = false;
+  _spawn.set(x, RIVER_WATER_Y + TOWN_START.altitude, z);
+  resetFlight(_spawn, heading, 0);
+  whenRelief(x - 4200, z - 4200, x + 4200, z + 4200, put);
+}
+
+/** Long flights take the anchor of the world along, to keep positions exact. */
+function moveAnchor(): void {
+  const lat = zToLat(flight.position.z);
+  const lon = xToLon(flight.position.x);
+  enterWorld(frameAround(lat, lon));
+  flight.position.setX(lonToX(lon)).setZ(latToZ(lat));
+  syncRenderPose();
+  teleportBody(flight.position, flight.quaternion, flight.velocity);
+  cameraCut = true;
+  arrivingSince = performance.now();
+  useGameStore.setState({ arriving: true });
+}
+
 /** Hold a flight that starts far away until there is a world around it. */
 function waitForWorld(): boolean {
   if (arrivingSince === 0) return false;
   const waited = performance.now() - arrivingSince;
-  const city = useGameStore.getState().spawnPoint !== "algiers" || cityReady();
+  const nearCity = geo.baked && Math.hypot(flight.position.x - ALGIERS_X, flight.position.z - ALGIERS_Z) < CITY_LOAD_DISTANCE - 2000;
+  const city = !geo.real || (placed && liveMapReady() && (!nearCity || cityReady()));
   // The terrain only notices the jump after this frame, hence the minimum.
   if (waited < ARRIVAL_TIMEOUT && (waited < 150 || !terrainReady() || !city)) return true;
   arrivingSince = 0;
@@ -113,16 +180,20 @@ function waitForWorld(): boolean {
 function spawn(): void {
   endWreck();
   resolveHomeBase();
-  const { phase, spawnPoint } = useGameStore.getState();
+  const { phase, spawnPoint, place } = useGameStore.getState();
+  const real = !isDemo(phase) && spawnPoint === "place" ? place : null;
+  // Before anything samples the ground.
+  const moved = enterWorld(real ? frameAround(real.lat, real.lon) : HOME_WORLD);
   const from = flight.position.x;
   const fromZ = flight.position.z;
-  if (!isDemo(phase) && spawnPoint === "runway") {
+  placed = true;
+  if (!real) cloudLift.value = 0;
+  if (real) {
+    spawnAt(real);
+  } else if (!isDemo(phase) && spawnPoint === "runway") {
     const x = homeBase.x + RUNWAY_START.x;
     _spawn.set(x, groundHeightAt(x, RUNWAY_START.z) + GROUND_CLEARANCE, RUNWAY_START.z);
     resetFlight(_spawn, RUNWAY_START.heading, 0);
-  } else if (!isDemo(phase) && spawnPoint === "algiers") {
-    _spawn.set(ALGIERS_START.x, RIVER_WATER_Y + ALGIERS_START.altitude, ALGIERS_START.z);
-    resetFlight(_spawn, ALGIERS_START.heading, ALGIERS_START.speed);
   } else {
     _spawn.set(
       AIR_START.x,
@@ -132,7 +203,7 @@ function spawn(): void {
     resetFlight(_spawn, AIR_START.heading, AIR_START.speed);
   }
   const far = Math.hypot(_spawn.x - from, _spawn.z - fromZ) > 6000;
-  arrivingSince = !isDemo(phase) && far ? performance.now() : 0;
+  arrivingSince = moved || !placed || (!isDemo(phase) && far) ? performance.now() : 0;
   if (useGameStore.getState().arriving !== arrivingSince > 0) {
     useGameStore.setState({ arriving: arrivingSince > 0 });
   }
@@ -251,7 +322,9 @@ export function FlightRig() {
       }
 
       setWindLevel(useSettingsStore.getState().windLevel);
-      const flying = store.phase === "flying" && !waitForWorld();
+      const waiting = waitForWorld();
+      const flying = store.phase === "flying" && !waiting;
+      if (flying && fromAnchor(flight.position.x, flight.position.z) > FRAME_REACH) moveAnchor();
       if (flying) {
         pollGamepad();
         flight.assist = useSettingsStore.getState().flightAssist;

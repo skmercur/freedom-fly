@@ -8,6 +8,7 @@ import {
   TERRAIN_ROOT_RADIUS,
   TERRAIN_TILE_SIZE,
 } from "@/lib/constants";
+import { sceneDetail } from "@/game/systems/adaptiveResolution";
 import { quality } from "@/game/systems/quality";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ObjectPool } from "@/game/systems/pool";
@@ -18,6 +19,7 @@ import {
 } from "@/game/systems/culling";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { setTerrainReady } from "@/game/systems/terrain";
+import { onWorldChange } from "@/game/systems/world";
 import { RIVER_WATER_Y } from "@/game/systems/proceduralWorld";
 import {
   buildTileIndices,
@@ -28,6 +30,7 @@ import { WorldWorkerPool, worldWorkerCount } from "@/game/systems/worldWorkers";
 import {
   createTerrainMaterial,
   stripToArrayTexture,
+  terrainSplit,
 } from "@/game/entities/terrainMaterial";
 
 const Q = quality();
@@ -199,7 +202,7 @@ function TerrainField() {
       const split =
         level > 0 &&
         distanceTo(tile.x0, tile.z0, tile.size, tile) <
-          tile.size * Q.terrainSplit;
+          tile.size * terrainSplit.value;
       if (split) {
         const kids = [
           touch(level - 1, ix * 2, iz * 2),
@@ -279,6 +282,16 @@ function TerrainField() {
       tile.maxY = data.maxY;
     };
 
+    const offWorld = onWorldChange(() => {
+      for (const t of tiles.values()) if (t.mesh) meshes.release(t.mesh);
+      tiles.clear();
+      arrivals.length = 0;
+      drawn = [];
+      ready = false;
+      setTerrainReady(false);
+      last.set(Infinity, 0, 0);
+    });
+
     const unsub = registerFrameTask(FrameStage.WORLD, () => {
       let changed = false;
       const budget = ready ? UPLOADS_PER_FRAME : 24;
@@ -288,8 +301,10 @@ function TerrainField() {
       }
       if (
         changed ||
+        terrainSplit.value !== Q.terrainSplit * sceneDetail() ||
         last.distanceToSquared(camera.position) > SELECT_STEP * SELECT_STEP
       ) {
+        terrainSplit.value = Q.terrainSplit * sceneDetail();
         reselect();
       }
       for (const t of drawn) {
@@ -310,6 +325,7 @@ function TerrainField() {
 
     return () => {
       unsub();
+      offWorld();
       workers.dispose();
       setTerrainReady(false);
       tiles.clear();

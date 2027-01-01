@@ -24,7 +24,7 @@ import {
   vec4,
 } from "three/tsl";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { cloudCoverAt, cloudDrift, sunDirection } from "@/game/effects/atmosphere";
+import { cloudCoverAt, cloudDrift, cloudLift, sunDirection } from "@/game/effects/atmosphere";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { cullingStats, worldCuller } from "@/game/systems/culling";
 import { hash2D } from "@/game/systems/proceduralWorld";
@@ -211,7 +211,7 @@ function CloudDeck() {
       for (let i = 0; i < total; i++) {
         const o = i * STRIDE;
         const x = sprites[o] + drift.x;
-        const y = sprites[o + 1];
+        const y = sprites[o + 1] + cloudLift.value;
         const z = sprites[o + 2] + drift.y;
         cullingStats.tested++;
         if (!worldCuller.inFrustum(x, y, z, sprites[o + 3] * 0.7)) {
@@ -239,6 +239,7 @@ function CloudDeck() {
         const q = k * STRIDE;
         for (let m = 0; m < STRIDE; m++) out[q + m] = sprites[o + m];
         out[q] += drift.x;
+        out[q + 1] += cloudLift.value;
         out[q + 2] += drift.y;
       }
       geometry.instanceCount = n;

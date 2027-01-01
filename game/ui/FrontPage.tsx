@@ -1,11 +1,15 @@
 "use client";
 
+import { useState } from "react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { useGameStore } from "@/stores/gameStore";
 import { audio } from "@/lib/audio";
 import { enterFullScreen } from "@/lib/phone";
-import type { SpawnPoint } from "@/types/game";
+import type { Place, SpawnPoint } from "@/types/game";
+
+const PlacePicker = dynamic(() => import("./PlacePicker").then((m) => m.PlacePicker), { ssr: false });
 
 const REPO_URL = "https://github.com/skmercur/freedom-fly";
 
@@ -14,7 +18,13 @@ const SHOTS = [
     src: "/showcase/algiers.webp",
     alt: "The aircraft above the bay of Algiers, with the white city climbing the hills behind the port",
     title: "Fly over Algiers",
-    text: "The real coast, hills and 100,000 buildings, from the Casbah to the Djamaa el Djazaïr. Start above the bay, or follow the river north from the airfield.",
+    text: "The real coast, hills and 100,000 buildings, from the Casbah to the Djamaa el Djazaïr. Start above the bay, facing the old town.",
+  },
+  {
+    src: "/showcase/algeria.webp",
+    alt: "The aircraft above the streets and earth-coloured houses of Ghardaïa in the M'zab valley",
+    title: "Cross the whole of Algeria",
+    text: "Pick any of 558 towns, or take off from one of 45 civil airports. Streets, buildings and relief load as you fly.",
   },
   {
     src: "/showcase/above-the-clouds.webp",
@@ -132,17 +142,19 @@ function Steps({ title, steps }: { title: string; steps: readonly string[] }) {
  */
 export function FrontPage({ progress }: { progress: number }) {
   const ready = useGameStore((s) => s.phase !== "loading");
+  const moving = useGameStore((s) => s.arriving);
   const start = useGameStore((s) => s.start);
+  const [choosing, setChoosing] = useState(false);
   const toSettings = useGameStore((s) => s.toSettings);
 
   const act = (action: () => void) => () => {
     audio().click();
     action();
   };
-  const fly = (from: SpawnPoint) =>
+  const fly = (from: SpawnPoint, place?: Place) =>
     act(() => {
       void enterFullScreen();
-      start(from);
+      start(from, place);
     });
 
   return (
@@ -162,7 +174,7 @@ export function FrontPage({ progress }: { progress: number }) {
           unoptimized
           sizes="100vw"
           className={`object-cover object-[70%_50%] transition-opacity duration-1000 motion-reduce:opacity-100 ${
-            ready ? "opacity-0" : "opacity-100"
+            ready && !moving ? "opacity-0" : "opacity-100"
           }`}
         />
         <div className="absolute inset-0 bg-linear-to-t from-black/75 via-black/15 to-black/35 lg:bg-linear-to-r lg:from-black/65 lg:via-black/20 lg:to-transparent" />
@@ -193,7 +205,7 @@ export function FrontPage({ progress }: { progress: number }) {
           </h1>
           <p className="mt-4 max-w-md text-lg leading-relaxed text-white/90 short:mt-2 short:max-w-xl short:text-base short:leading-normal">
             A free flight simulator that runs in your browser. Take a Cessna off
-            a valley airstrip, follow the river, and land it again.
+            a valley airstrip, or fly over any town in Algeria.
           </p>
 
           <div className="mt-7 flex flex-wrap gap-3 short:mt-4">
@@ -223,10 +235,10 @@ export function FrontPage({ progress }: { progress: number }) {
             <button
               type="button"
               disabled={!ready}
-              onClick={fly("algiers")}
+              onClick={act(() => setChoosing(true))}
               className="rounded-lg bg-black/45 px-5 py-3.5 font-medium short:px-4 short:py-3 outline-offset-2 hover:bg-black/60 focus-visible:outline-2 disabled:opacity-60"
             >
-              Fly over Algiers
+              Fly over Algeria
             </button>
             <button
               type="button"
@@ -239,6 +251,10 @@ export function FrontPage({ progress }: { progress: number }) {
           </div>
         </div>
       </section>
+
+      {choosing && (
+        <PlacePicker onPick={(p) => fly("place", p)()} onClose={() => setChoosing(false)} />
+      )}
 
       <div className="relative bg-chart text-chart-ink">
         <section className="mx-auto max-w-6xl px-5 pb-20 pt-4 sm:px-10">
@@ -325,7 +341,7 @@ export function FrontPage({ progress }: { progress: number }) {
               .
             </p>
             <p className="mt-3 max-w-[62ch] text-sm leading-relaxed text-chart-muted">
-              Map data of Algiers ©{" "}
+              Map data ©{" "}
               <a
                 href="https://www.openstreetmap.org/copyright"
                 target="_blank"
@@ -334,7 +350,23 @@ export function FrontPage({ progress }: { progress: number }) {
               >
                 OpenStreetMap contributors
               </a>
-              . Ground colours:{" "}
+              , served by{" "}
+              <a href="https://openfreemap.org" target="_blank" rel="noreferrer" className="underline underline-offset-4">
+                OpenFreeMap
+              </a>{" "}
+              (©{" "}
+              <a href="https://www.openmaptiles.org/" target="_blank" rel="noreferrer" className="underline underline-offset-4">
+                OpenMapTiles
+              </a>
+              ). Relief:{" "}
+              <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer" className="underline underline-offset-4">
+                Terrain Tiles
+              </a>
+              . Airports:{" "}
+              <a href="https://en.wikipedia.org/wiki/List_of_airports_in_Algeria" target="_blank" rel="noreferrer" className="underline underline-offset-4">
+                Wikipedia
+              </a>
+              , CC BY-SA 4.0. Ground colours:{" "}
               <a
                 href="https://s2maps.eu"
                 target="_blank"

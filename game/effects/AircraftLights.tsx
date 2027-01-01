@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { flight } from "@/game/systems/flight";
+import { quality } from "@/game/systems/quality";
 import type { LightMode } from "@/types/game";
 
 /**
@@ -24,6 +25,8 @@ import type { LightMode } from "@/types/game";
 const POSITION_GLOW = new Set(["M_Light_NavRed", "M_Light_NavGreen", "M_C210_Avionics"]);
 /** …and with the landing lights. */
 const LANDING_GLOW = new Set(["M_Light_Landing"]);
+/** Materials that are switched here, and so must stay separate meshes. */
+export const GLOWING: ReadonlySet<string> = new Set([...POSITION_GLOW, ...LANDING_GLOW]);
 
 const NAV_INTENSITY = 2.2;
 const COCKPIT_INTENSITY = 1.1;
@@ -170,6 +173,12 @@ export function createAircraftLights(
   const ownedGeos: THREE.BufferGeometry[] = [];
   const ownedMats: THREE.Material[] = [];
 
+  // Every lamp is computed in every pixel of every lit material. In daylight they
+  // hardly show, so phones keep the flares and the glowing glass only.
+  const lamp = (light: THREE.Light) => {
+    if (quality().lamps) group.add(light);
+  };
+
   const makeFlare = (
     pos: THREE.Vector3,
     color: string,
@@ -214,24 +223,24 @@ export function createAircraftLights(
 
   const portLight = new THREE.PointLight("#ff261a", NAV_INTENSITY, 8, 2);
   portLight.position.copy(pNavPort);
-  group.add(portLight);
+  lamp(portLight);
 
   const stbdLight = new THREE.PointLight("#1aff52", NAV_INTENSITY, 8, 2);
   stbdLight.position.copy(pNavStbd);
-  group.add(stbdLight);
+  lamp(stbdLight);
 
   // 2. Wingtip Xenon Double-Flash Strobes
   const strobeFlareL = makeFlare(pStrobeL, "#eef8ff", 0.01, 0);
   const strobeFlareR = makeFlare(pStrobeR, "#eef8ff", 0.01, 0);
   const strobeFlashLight = new THREE.PointLight("#e6f4ff", 0, 18, 2);
   strobeFlashLight.position.set(0, 1.2, -0.6);
-  group.add(strobeFlashLight);
+  lamp(strobeFlashLight);
 
   // 3. Top Tail Rotating Red Anti-Collision Beacon
   const beaconFlare = makeFlare(pBeacon, "#ff1c14", 1.2, 0.2);
   const beaconLight = new THREE.PointLight("#ff1e14", 0, 11, 2);
   beaconLight.position.copy(pBeacon);
-  group.add(beaconLight);
+  lamp(beaconLight);
 
   // 4. Landing & Taxi Headlights (Flares + Volumetric Cones + Runway SpotLight!)
   const landFlareL = makeFlare(pLandingL, "#fff4d8", 0.7, 0.8);
@@ -284,12 +293,12 @@ export function createAircraftLights(
   );
   landingSpot.position.set(0, 0.84, -1.35);
   landingSpot.target = spotTarget;
-  group.add(landingSpot);
+  lamp(landingSpot);
 
   // 5. Soft Cockpit Avionics Interior Glow
   const cockpitLight = new THREE.PointLight("#4dc8ff", COCKPIT_INTENSITY, 3.2, 2);
   cockpitLight.position.copy(pCockpit);
-  group.add(cockpitLight);
+  lamp(cockpitLight);
 
   const positionGlow = claimGlow(model, POSITION_GLOW);
   const landingGlow = claimGlow(model, LANDING_GLOW);
@@ -332,6 +341,8 @@ export function createAircraftLights(
     const strobeScale = 0.12 + strobe * 1.5;
     strobeFlareL.sprite.scale.set(strobeScale, strobeScale, 1);
     strobeFlareR.sprite.scale.set(strobeScale, strobeScale, 1);
+    // Invisible sprites would still cost a draw call each.
+    strobeFlareL.sprite.visible = strobeFlareR.sprite.visible = strobe > 0.01;
     strobeFlareL.mat.opacity = strobe * 0.98;
     strobeFlareR.mat.opacity = strobe * 0.98;
     strobeFlashLight.intensity = strobe * 14;
@@ -348,6 +359,7 @@ export function createAircraftLights(
       const lowAltBoost = Math.max(0, 1 - flight.altitude / 160);
       // Beams barely register in daylight; only hint at them near the ground.
       coneMat.opacity = lowAltBoost * 0.03;
+      beamL.visible = beamR.visible = lowAltBoost > 0.02;
       landingSpot.intensity = 22 + lowAltBoost * 115;
     }
   };

@@ -21,7 +21,7 @@ export function GlassPanel({
 }) {
   return (
     <div
-      className={`rounded-3xl border border-white/10 bg-white/[0.06] shadow-2xl shadow-black/40 backdrop-blur-2xl ${className}`}
+      className={`rounded-3xl border border-white/10 bg-white/[0.06] shadow-2xl shadow-black/40 backdrop-blur-2xl touch:bg-slate-900/85 touch:backdrop-blur-none ${className}`}
     >
       {children}
     </div>

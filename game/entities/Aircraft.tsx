@@ -6,7 +6,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { bindPropeller, type PropellerVisual } from "@/game/entities/propeller";
-import { createAircraftLights } from "@/game/effects/AircraftLights";
+import { AircraftMeshes } from "@/game/entities/aircraftMesh";
+import { createAircraftLights, GLOWING } from "@/game/effects/AircraftLights";
 import { castInto, ShadowLayer } from "@/game/effects/sunShadows";
 import { registerPropeller, stepEngine } from "@/game/systems/engine";
 import { flight } from "@/game/systems/flight";
@@ -81,6 +82,7 @@ function AircraftModel() {
     container.rotation.set(...AIRCRAFT_MODEL_ROTATION);
 
     let propVisual: PropellerVisual | null = null;
+    const meshes = new AircraftMeshes();
 
     const prepMesh = (obj: THREE.Object3D, castShadow: boolean) => {
       obj.traverse((o) => {
@@ -102,7 +104,8 @@ function AircraftModel() {
         [lod2, 230],
       ];
       for (const [obj, dist] of levels) {
-        prepMesh(obj, dist === 0);
+        prepMesh(obj, false);
+        meshes.merge(obj, GLOWING);
         lod.addLevel(obj, dist);
       }
       container.add(lod);
@@ -122,13 +125,21 @@ function AircraftModel() {
         gearLeft,
         gearRight,
       ];
+      const gears = [gearNose, gearLeft, gearRight];
       for (const p of parts) {
         if (p) {
-          prepMesh(p, true);
+          // The propeller fades its own materials.
+          if (p !== propPivot) meshes.merge(p, GLOWING);
+          // Only what folds away or spins needs a shadow of its own.
+          prepMesh(p, p === propPivot || gears.includes(p));
           container.add(p);
           body.push(p);
         }
       }
+      const fixed = [lod0, flapL, flapR, aileronL, aileronR, elevator, rudder].filter((o) => o !== undefined);
+      const shade = meshes.shadowOf(container, fixed, ShadowLayer.AIRCRAFT);
+      container.add(shade);
+      body.push(shade);
       propVisual = bindPropeller(container);
     } else {
       const box = new THREE.Box3().setFromObject(root);
@@ -225,6 +236,7 @@ function AircraftModel() {
       registerPropeller(null);
       propVisual?.dispose();
       lightsRig.dispose();
+      meshes.dispose();
       lodRef.current = null;
       h.remove(container);
     };

@@ -36,6 +36,8 @@ import {
 export const sunDirection = uniform(new Vector3(...SUN_DIRECTION));
 /** Accumulated wind drift of the cloud deck (metres), set by <Clouds>. */
 export const cloudDrift = uniform(new Vector2());
+/** The cloud deck rises with the land it drifts over (metres). */
+export const cloudLift = uniform(0);
 /** Surface wind (x, z) in m/s, smoothed: bends trees and roughens water. */
 export const groundWind = uniform(new Vector2());
 
@@ -120,7 +122,7 @@ export function cloudCoverAt(x: number, z: number): number {
  * the cloud base, then reads the same cover field the sprites are placed from.
  */
 export const cloudShadow = Fn(([xz]: [Node<"vec2">]) => {
-  const reach = float(CLOUD_BASE).sub(positionWorld.y).max(0);
+  const reach = float(CLOUD_BASE).add(cloudLift).sub(positionWorld.y).max(0);
   const p = xz
     .add(sunDirection.xz.div(sunDirection.y).mul(reach))
     .sub(cloudDrift);

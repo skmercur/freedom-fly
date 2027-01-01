@@ -35,7 +35,9 @@ import {
   TREE_IMPOSTOR_NORMAL_URL,
   TREES_MODEL_URL,
 } from "@/lib/constants";
+import { sceneDetail } from "@/game/systems/adaptiveResolution";
 import { quality } from "@/game/systems/quality";
+import { onWorldChange } from "@/game/systems/world";
 
 const Q = quality();
 
@@ -293,8 +295,12 @@ function ForestField() {
       });
     };
 
-    const nearReach = Q.trees.lod1;
     const S = SCENERY_CELL_SIZE;
+
+    const offWorld = onWorldChange(() => {
+      cells.clear();
+      lastCx = lastCz = Infinity;
+    });
 
     const unsub = registerFrameTask(FrameStage.WORLD, (state) => {
       const cam = state.camera.position;
@@ -306,6 +312,10 @@ function ForestField() {
         stream(ccx, ccz);
       }
 
+      const detail = sceneDetail();
+      const treesFar = Q.trees.far * detail;
+      const treesFull = Q.trees.full * detail;
+      const nearReach = Q.trees.lod1 * detail;
       let imp = 0;
       for (const b of batches) b.count = 0;
 
@@ -318,7 +328,7 @@ function ForestField() {
         const dz = Math.max(z0 - cam.z, 0, cam.z - z0 - S);
         const dy = Math.max(data.minY - cam.y, 0, cam.y - data.maxY - 25);
         const d = Math.hypot(dx, dy, dz);
-        if (d > Q.trees.far) return;
+        if (d > treesFar) return;
         if (
           !worldCuller.testBox(
             cell,
@@ -339,10 +349,10 @@ function ForestField() {
         if (d > nearReach) {
           const total = trees.length / TREE_STRIDE;
           const thin =
-            d < Q.trees.full
+            d < treesFull
               ? 1
               : 1 -
-                ((d - Q.trees.full) / (Q.trees.far - Q.trees.full)) *
+                ((d - treesFull) / (treesFar - treesFull)) *
                   (1 - FAR_DENSITY);
           const n = Math.min(Math.ceil(total * thin), MAX_IMPOSTORS - imp);
           if (n > 0) {
@@ -356,7 +366,7 @@ function ForestField() {
             const z = trees[i + 2];
             const code = trees[i + 3];
             const td = Math.hypot(x - cam.x, y + 8 - cam.y, z - cam.z);
-            if (td > Q.trees.lod1) {
+            if (td > nearReach) {
               if (imp < MAX_IMPOSTORS) {
                 impArray.set(trees.subarray(i, i + TREE_STRIDE), imp * TREE_STRIDE);
                 imp++;
@@ -367,7 +377,7 @@ function ForestField() {
             const species = Math.floor(code / 1000);
             const rest = code - species * 1000;
             const seed = Math.floor(Math.abs(x * 7.13 + z * 3.71));
-            const lod = td < Q.trees.lod0 ? 0 : 1;
+            const lod = td < Q.trees.lod0 * detail ? 0 : 1;
             push(
               treeBatches[species][lod],
               x,
@@ -383,7 +393,7 @@ function ForestField() {
           }
         }
 
-        if (d < Q.rocks.far) {
+        if (d < Q.rocks.far * detail) {
           const rocks = data.rocks;
           for (let i = 0; i < rocks.length; i += ROCK_STRIDE) {
             const x = rocks[i];
@@ -436,6 +446,7 @@ function ForestField() {
 
     return () => {
       unsub();
+      offWorld();
       setTreeLookup(null);
       workers.dispose();
       cells.clear();
