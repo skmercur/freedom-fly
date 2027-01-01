@@ -13,4 +13,12 @@ export type GamePhase =
   | "crashed";
 
 /** Why the flight ended — picks the crash overlay's message. */
-export type CrashReason = "terrain" | "overstress";
+export type CrashReason =
+  | "terrain"
+  | "trees"
+  | "water"
+  | "gear"
+  | "overstress";
+
+/** Where a flight begins. */
+export type SpawnPoint = "runway" | "air";

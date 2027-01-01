@@ -1,13 +1,20 @@
 /**
- * AudioEngine — a tiny WebAudio synthesizer.
+ * AudioEngine — Procedural Web Audio API Aviation Synthesizer.
  *
- * Everything (SFX and the background music loop) is generated procedurally so
- * the game ships without a single audio file. The engine is a lazily-created
- * singleton because AudioContext can only be constructed in the browser and
- * only started after a user gesture.
+ * Synthesizes 100% of engine, propeller blade-pass, aerodynamic wind shear,
+ * stall buffet rumble, overstress warning, wheel ground roll, flap actuator,
+ * touchdown, crash, UI clicks, and ambient music with zero audio file downloads.
  */
 
 type OscType = OscillatorType;
+
+export interface FlightAudioTelemetry {
+  rpmFrac: number;
+  speedFrac: number;
+  stallIntensity: number;
+  overLimit: boolean;
+  groundRollFrac: number;
+}
 
 class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -23,14 +30,26 @@ class AudioEngine {
   private nextNoteTime = 0;
   private step = 0;
 
-  // Continuous flight loop (engine drone + wind), driven per-frame by the sim.
+  // Continuous multi-harmonic piston + propeller voices
   private engineOsc: OscillatorNode | null = null;
+  private engineSub: OscillatorNode | null = null;
+  private engineHarm: OscillatorNode | null = null;
+  private propLfo: OscillatorNode | null = null;
+  private propLfoDepth: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
+
+  // Aerodynamic wind + stall buffet + ground roll + overstress warning
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
+  private buffetFilter: BiquadFilterNode | null = null;
+  private buffetGain: GainNode | null = null;
+  private rollFilter: BiquadFilterNode | null = null;
+  private rollGain: GainNode | null = null;
+  private stressOsc: OscillatorNode | null = null;
+  private stressGain: GainNode | null = null;
 
-  /** Create/resume the context. Must be called from a user gesture. */
+  /** Create/resume the AudioContext. Must be called from a user gesture. */
   ensure(): void {
     if (typeof window === "undefined") return;
     if (!this.ctx) {
@@ -45,7 +64,7 @@ class AudioEngine {
       this.musicGain.connect(this.master);
       this.sfxGain.connect(this.master);
       this.master.connect(this.ctx.destination);
-      this.createFlightLoop();
+      this.createFlightSynth();
       this.applyGains();
     }
     if (this.ctx.state === "suspended") void this.ctx.resume();
@@ -55,80 +74,191 @@ class AudioEngine {
     if (!this.master || !this.musicGain || !this.sfxGain) return;
     this.master.gain.value = this.volume;
     this.sfxGain.gain.value = this.enabled ? 0.9 : 0;
-    this.musicGain.gain.value = this.musicEnabled ? 0.28 : 0;
+    this.musicGain.gain.value = this.musicEnabled ? 0.24 : 0;
   }
 
   /**
-   * Build the always-running engine + wind voices (silent until the sim feeds
-   * them). Engine = detuned sawtooth pair through a low-pass, a piston-y
-   * rumble; wind = looped white noise through a band-pass that opens with
-   * airspeed. Both live under sfxGain so the SFX toggle silences them.
+   * Build the always-running procedural aviation audio graph (silent until the
+   * sim feeds telemetry).
    */
-  private createFlightLoop(): void {
+  private createFlightSynth(): void {
     if (!this.ctx || !this.sfxGain) return;
     const t0 = this.ctx.currentTime;
 
+    // 1. Multi-harmonic piston + blade-pass AM propeller synth
     this.engineGain = this.ctx.createGain();
     this.engineGain.gain.value = 0;
+
+    // Modulated amp stage for propeller blade-pass flutter
+    const propModGain = this.ctx.createGain();
+    propModGain.gain.value = 0.85;
+    this.propLfo = this.ctx.createOscillator();
+    this.propLfo.type = "sine";
+    this.propLfo.frequency.value = 22;
+    this.propLfoDepth = this.ctx.createGain();
+    this.propLfoDepth.gain.value = 0.14;
+    this.propLfo.connect(this.propLfoDepth).connect(propModGain.gain);
+
     this.engineFilter = this.ctx.createBiquadFilter();
     this.engineFilter.type = "lowpass";
     this.engineFilter.frequency.value = 220;
+    this.engineFilter.Q.value = 1.4;
+
+    // Fundamental piston sawtooth
     this.engineOsc = this.ctx.createOscillator();
     this.engineOsc.type = "sawtooth";
-    this.engineOsc.frequency.value = 50;
-    const sub = this.ctx.createOscillator();
-    sub.type = "square";
-    sub.frequency.value = 50;
-    sub.detune.value = 8; // slight beat against the saw = mechanical texture
-    const subGain = this.ctx.createGain();
-    subGain.gain.value = 0.4;
-    this.engineOsc.connect(this.engineFilter);
-    sub.connect(subGain).connect(this.engineFilter);
-    this.engineFilter.connect(this.engineGain).connect(this.sfxGain);
-    this.engineOsc.start(t0);
-    sub.start(t0);
+    this.engineOsc.frequency.value = 48;
 
+    // RPM-tracked sub-harmonic square (fixed: now tracks engineOsc frequency!)
+    this.engineSub = this.ctx.createOscillator();
+    this.engineSub.type = "square";
+    this.engineSub.frequency.value = 24;
+    this.engineSub.detune.value = 7;
+    const subGain = this.ctx.createGain();
+    subGain.gain.value = 0.36;
+
+    // 2nd harmonic cylinder firing buzz
+    this.engineHarm = this.ctx.createOscillator();
+    this.engineHarm.type = "triangle";
+    this.engineHarm.frequency.value = 96;
+    const harmGain = this.ctx.createGain();
+    harmGain.gain.value = 0.28;
+
+    this.engineOsc.connect(this.engineFilter);
+    this.engineSub.connect(subGain).connect(this.engineFilter);
+    this.engineHarm.connect(harmGain).connect(this.engineFilter);
+    this.engineFilter
+      .connect(propModGain)
+      .connect(this.engineGain)
+      .connect(this.sfxGain);
+
+    this.engineOsc.start(t0);
+    this.engineSub.start(t0);
+    this.engineHarm.start(t0);
+    this.propLfo.start(t0);
+
+    // 2. Shared looped pink-ish noise buffer (wind, stall buffet, ground roll)
     const seconds = 2;
-    const buffer = this.ctx.createBuffer(
-      1,
-      this.ctx.sampleRate * seconds,
-      this.ctx.sampleRate,
-    );
+    const len = this.ctx.sampleRate * seconds;
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
-    noise.loop = true;
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.95 * b2 + white * 0.048;
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 1.4));
+    }
+
+    // Wind rush bandpass
+    const windNoise = this.ctx.createBufferSource();
+    windNoise.buffer = buffer;
+    windNoise.loop = true;
     this.windFilter = this.ctx.createBiquadFilter();
     this.windFilter.type = "bandpass";
     this.windFilter.frequency.value = 500;
-    this.windFilter.Q.value = 0.6;
+    this.windFilter.Q.value = 0.65;
     this.windGain = this.ctx.createGain();
     this.windGain.gain.value = 0;
-    noise.connect(this.windFilter).connect(this.windGain).connect(this.sfxGain);
-    noise.start(t0);
+    windNoise
+      .connect(this.windFilter)
+      .connect(this.windGain)
+      .connect(this.sfxGain);
+    windNoise.start(t0);
+
+    // Stall aerodynamic buffet rumble (lowpass turbulent shudder)
+    const buffetNoise = this.ctx.createBufferSource();
+    buffetNoise.buffer = buffer;
+    buffetNoise.loop = true;
+    this.buffetFilter = this.ctx.createBiquadFilter();
+    this.buffetFilter.type = "lowpass";
+    this.buffetFilter.frequency.value = 115;
+    this.buffetFilter.Q.value = 2.6;
+    this.buffetGain = this.ctx.createGain();
+    this.buffetGain.gain.value = 0;
+    buffetNoise
+      .connect(this.buffetFilter)
+      .connect(this.buffetGain)
+      .connect(this.sfxGain);
+    buffetNoise.start(t0);
+
+    // Landing gear / runway rolling rumble
+    const rollNoise = this.ctx.createBufferSource();
+    rollNoise.buffer = buffer;
+    rollNoise.loop = true;
+    this.rollFilter = this.ctx.createBiquadFilter();
+    this.rollFilter.type = "bandpass";
+    this.rollFilter.frequency.value = 90;
+    this.rollFilter.Q.value = 1.1;
+    this.rollGain = this.ctx.createGain();
+    this.rollGain.gain.value = 0;
+    rollNoise
+      .connect(this.rollFilter)
+      .connect(this.rollGain)
+      .connect(this.sfxGain);
+    rollNoise.start(t0);
+
+    // Airframe overstress / stall caution tone (subtle pulsing horn)
+    this.stressOsc = this.ctx.createOscillator();
+    this.stressOsc.type = "sawtooth";
+    this.stressOsc.frequency.value = 840;
+    const stressFilter = this.ctx.createBiquadFilter();
+    stressFilter.type = "bandpass";
+    stressFilter.frequency.value = 1100;
+    this.stressGain = this.ctx.createGain();
+    this.stressGain.gain.value = 0;
+    this.stressOsc
+      .connect(stressFilter)
+      .connect(this.stressGain)
+      .connect(this.sfxGain);
+    this.stressOsc.start(t0);
   }
 
   /**
-   * Per-frame update from the sim. `rpmFrac` is engine rpm as a fraction of
-   * redline; `speedFrac` is airspeed as a fraction of "fast". Values are eased
-   * with setTargetAtTime so per-frame stepping never zipper-clicks.
+   * Per-frame update from the engine/sim. Uses exponential `setTargetAtTime`
+   * smoothing so parameters never zipper-click.
    */
-  setFlightAudio(rpmFrac: number, speedFrac: number): void {
+  setFlightAudio(telemetry: FlightAudioTelemetry): void {
     if (!this.ctx || !this.engineOsc) return;
+    const { rpmFrac, speedFrac, stallIntensity, overLimit, groundRollFrac } =
+      telemetry;
     const t = this.ctx.currentTime;
-    const ease = 0.06;
+    const ease = 0.055;
     const running = rpmFrac > 0.02;
-    this.engineOsc.frequency.setTargetAtTime(42 + rpmFrac * 76, t, ease);
-    this.engineFilter!.frequency.setTargetAtTime(160 + rpmFrac * 700, t, ease);
+
+    const fundFreq = 40 + rpmFrac * 78;
+    this.engineOsc.frequency.setTargetAtTime(fundFreq, t, ease);
+    this.engineSub!.frequency.setTargetAtTime(fundFreq * 0.5, t, ease);
+    this.engineHarm!.frequency.setTargetAtTime(fundFreq * 2.0, t, ease);
+    // 2-blade prop blade-pass frequency (RPM/60 * 2 ≈ 21..90 Hz)
+    this.propLfo!.frequency.setTargetAtTime(18 + rpmFrac * 68, t, ease);
+    this.propLfoDepth!.gain.setTargetAtTime(0.08 + rpmFrac * 0.14, t, ease);
+
+    this.engineFilter!.frequency.setTargetAtTime(170 + rpmFrac * 760, t, ease);
     this.engineGain!.gain.setTargetAtTime(
-      running ? 0.07 + 0.26 * rpmFrac : 0,
+      running ? 0.07 + 0.25 * rpmFrac : 0,
       t,
       ease,
     );
-    const wind = Math.min(1, speedFrac);
-    this.windFilter!.frequency.setTargetAtTime(400 + wind * 1700, t, ease);
-    this.windGain!.gain.setTargetAtTime(wind * wind * 0.3, t, ease);
+
+    const wind = Math.min(1, Math.max(0, speedFrac));
+    this.windFilter!.frequency.setTargetAtTime(360 + wind * 1850, t, ease);
+    this.windGain!.gain.setTargetAtTime(wind * wind * 0.28, t, ease);
+
+    const buffet = running ? Math.min(1, Math.max(0, stallIntensity)) : 0;
+    this.buffetFilter!.frequency.setTargetAtTime(85 + buffet * 95, t, ease);
+    this.buffetGain!.gain.setTargetAtTime(buffet * 0.34, t, ease);
+
+    const roll = running ? Math.min(1, Math.max(0, groundRollFrac)) : 0;
+    this.rollFilter!.frequency.setTargetAtTime(65 + roll * 110, t, ease);
+    this.rollGain!.gain.setTargetAtTime(roll * 0.26, t, ease);
+
+    // Subtle pulsing caution tone when exceeding G-limits or flap VFE
+    const pulse = overLimit && running ? (Math.sin(t * 24) > 0 ? 0.065 : 0.01) : 0;
+    this.stressGain!.gain.setTargetAtTime(pulse, t, 0.025);
   }
 
   setVolume(v: number): void {
@@ -173,68 +303,79 @@ class AudioEngine {
   }
 
   // --- sound effects ------------------------------------------------------
-  /** Collect: pitch rises with the combo for a satisfying streak feel. */
-  collect(combo: number): void {
-    if (!this.enabled || !this.sfxGain) return;
-    const base = 520 + Math.min(combo, 24) * 26;
-    this.voice(base, 0.16, "triangle", 0.5, this.sfxGain);
-    this.voice(base * 1.5, 0.13, "sine", 0.3, this.sfxGain, 0.04);
+  /** Electric flap actuator servo hum on notch change. */
+  flapMove(extending: boolean): void {
+    if (!this.enabled || !this.sfxGain || !this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(extending ? 240 : 300, t0);
+    osc.frequency.linearRampToValueAtTime(extending ? 195 : 345, t0 + 0.24);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(0.18, t0 + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.26);
+    osc.connect(gain).connect(this.sfxGain);
+    osc.start(t0);
+    osc.stop(t0 + 0.28);
   }
 
-  hit(): void {
-    if (!this.enabled || !this.sfxGain) return;
-    this.voice(180, 0.3, "sawtooth", 0.6, this.sfxGain);
-    this.voice(90, 0.4, "square", 0.4, this.sfxGain, 0.02);
+  /** Electro-hydraulic landing gear pump & uplock clunk (Cessna 210). */
+  gearMove(extending: boolean): void {
+    if (!this.enabled || !this.sfxGain || !this.ctx) return;
+    const t0 = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = "sawtooth";
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = "lowpass";
+    filt.frequency.value = 420;
+    osc.frequency.setValueAtTime(extending ? 145 : 175, t0);
+    osc.frequency.linearRampToValueAtTime(extending ? 120 : 195, t0 + 0.65);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(0.22, t0 + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.68);
+    osc.connect(filt).connect(gain).connect(this.sfxGain);
+    osc.start(t0);
+    osc.stop(t0 + 0.72);
+    // Mechanical downlock / uplock clunk
+    this.voice(95, 0.14, "sine", 0.45, this.sfxGain, 0.66);
   }
 
-  /** Terrain impact: a hard low boom with a metallic tail. */
+  /** Terrain impact: layered low-end boom with metallic crunch tail. */
   crash(): void {
     if (!this.enabled || !this.sfxGain) return;
-    this.voice(60, 0.9, "sine", 0.9, this.sfxGain);
-    this.voice(140, 0.5, "sawtooth", 0.7, this.sfxGain, 0.01);
-    this.voice(97, 0.7, "square", 0.35, this.sfxGain, 0.05);
-    this.voice(310, 0.25, "sawtooth", 0.3, this.sfxGain, 0.03);
+    this.voice(56, 0.95, "sine", 0.9, this.sfxGain);
+    this.voice(132, 0.52, "sawtooth", 0.7, this.sfxGain, 0.01);
+    this.voice(94, 0.72, "square", 0.35, this.sfxGain, 0.05);
+    this.voice(310, 0.28, "sawtooth", 0.3, this.sfxGain, 0.03);
+    this.voice(480, 0.16, "triangle", 0.22, this.sfxGain, 0.07);
   }
 
   /** Wheels-on-ground thump for a successful landing. */
   touchdown(): void {
     if (!this.enabled || !this.sfxGain) return;
-    this.voice(75, 0.22, "sine", 0.6, this.sfxGain);
-    this.voice(220, 0.1, "triangle", 0.25, this.sfxGain, 0.02);
+    this.voice(72, 0.24, "sine", 0.62, this.sfxGain);
+    this.voice(190, 0.12, "triangle", 0.28, this.sfxGain, 0.02);
   }
 
-  power(): void {
-    if (!this.enabled || !this.sfxGain) return;
-    [0, 0.06, 0.12].forEach((d, i) =>
-      this.voice(440 * (1 + i * 0.34), 0.2, "triangle", 0.45, this.sfxGain!, d),
-    );
-  }
-
+  /** Crisp UI click feedback. */
   click(): void {
     if (!this.enabled || !this.sfxGain) return;
-    this.voice(660, 0.08, "square", 0.3, this.sfxGain);
-  }
-
-  gameover(): void {
-    if (!this.enabled || !this.sfxGain) return;
-    [523, 392, 330, 262].forEach((f, i) =>
-      this.voice(f, 0.5, "sawtooth", 0.4, this.sfxGain!, i * 0.14),
-    );
+    this.voice(660, 0.075, "square", 0.28, this.sfxGain);
   }
 
   // --- background music ---------------------------------------------------
   private static readonly PATTERN = [
-    // Am - F - C - G arpeggio (16 steps), soothing but driving.
-    220, 261, 329, 261, 174, 220, 261, 220, 261, 329, 392, 329, 196, 246, 293,
-    246,
+    // Am - F - C - G soaring arpeggio (16 steps)
+    220, 261.6, 329.6, 261.6, 174.6, 220, 261.6, 220, 261.6, 329.6, 392, 329.6,
+    196, 246.9, 293.7, 246.9,
   ];
 
   startMusic(): void {
     if (!this.ctx || this.musicTimer) return;
     this.nextNoteTime = this.ctx.currentTime;
     this.step = 0;
-    // Look-ahead scheduler: queue notes slightly ahead of the clock so timing
-    // stays rock-solid even if the JS timer jitters.
     this.musicTimer = setInterval(() => this.schedule(), 25);
   }
 
@@ -247,14 +388,14 @@ class AudioEngine {
 
   private schedule(): void {
     if (!this.ctx || !this.musicGain) return;
-    const spb = 0.16; // seconds per step (~ 94 BPM in 16ths)
+    const spb = 0.16;
     while (this.nextNoteTime < this.ctx.currentTime + 0.1) {
       const note = AudioEngine.PATTERN[this.step % AudioEngine.PATTERN.length];
       const when = this.nextNoteTime - this.ctx.currentTime;
-      this.voice(note, 0.22, "triangle", 0.5, this.musicGain, when);
-      // Soft sub-bass on the down-beats.
-      if (this.step % 4 === 0)
-        this.voice(note / 2, 0.4, "sine", 0.6, this.musicGain, when);
+      this.voice(note, 0.24, "triangle", 0.45, this.musicGain, when);
+      if (this.step % 4 === 0) {
+        this.voice(note / 2, 0.55, "sine", 0.55, this.musicGain, when);
+      }
       this.step += 1;
       this.nextNoteTime += spb;
     }

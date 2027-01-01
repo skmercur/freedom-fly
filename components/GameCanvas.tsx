@@ -4,7 +4,7 @@ import { Canvas } from "@react-three/fiber";
 import * as THREE from "three";
 import { WebGPURenderer } from "three/webgpu";
 import { Scene } from "@/game/systems/Scene";
-import { COLORS, FOV_BASE } from "@/lib/constants";
+import { COLORS, FOV_BASE, TONE_EXPOSURE } from "@/lib/constants";
 
 /**
  * WebGL**GPU** canvas.
@@ -27,7 +27,7 @@ export function GameCanvas() {
         position: [0, 266, 722],
         fov: FOV_BASE,
         near: 0.5,
-        far: 8000,
+        far: 24000,
       }}
       gl={async (props) => {
         const renderer = new WebGPURenderer({
@@ -36,13 +36,12 @@ export function GameCanvas() {
           powerPreference: "high-performance",
         });
         await renderer.init();
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = TONE_EXPOSURE;
         renderer.setClearColor(new THREE.Color(COLORS.skyHorizon));
         return renderer;
       }}
     >
-      {/* Distance haze so far terrain fades into the horizon colour (and the
-          endless-terrain tile grid never shows its outer edge). */}
-      <fog attach="fog" args={[COLORS.fog, 1100, 5200]} />
       <Scene />
     </Canvas>
   );

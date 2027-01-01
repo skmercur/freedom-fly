@@ -40,6 +40,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# raw, uncompressed model source (137MB) — only the meshopt-compressed
-# terrain2.min.glb is shipped. See AGENTS.md / Landmarks.tsx.
+# raw, uncompressed model sources — only meshopt/quantized GLBs in public/models/ are shipped.
 /public/models/terrain2.glb
+/assets/baked_raw/

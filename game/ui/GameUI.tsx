@@ -3,22 +3,32 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useProgress } from "@react-three/drei";
 import { useGameStore } from "@/stores/gameStore";
-import { LoadingScreen } from "./LoadingScreen";
-import { MainMenu } from "./MainMenu";
+import { FrontPage } from "./FrontPage";
 import { SettingsPanel } from "./SettingsPanel";
 import { HUD } from "./HUD";
 import { TouchControls } from "./TouchControls";
-import { AdBanner } from "./AdBanner";
 import { Button, GlassPanel } from "./primitives";
 
 const CRASH_TEXT = {
   terrain: {
     title: "Terrain contact",
-    detail: "Respawning…",
+    detail: "Land slowly, wings level, on flat ground.",
+  },
+  trees: {
+    title: "Hit the trees",
+    detail: "Leave more height over the forest.",
+  },
+  water: {
+    title: "Ditched in the river",
+    detail: "The aircraft is not a seaplane.",
+  },
+  gear: {
+    title: "Gear-up landing",
+    detail: "Press U to lower the gear before landing.",
   },
   overstress: {
     title: "Airframe failure",
-    detail: "Too much stress — the wings gave way. Respawning…",
+    detail: "Too much load. Pull more gently at high speed.",
   },
 } as const;
 
@@ -29,16 +39,16 @@ function CrashOverlay() {
   return (
     <motion.div
       key="crashed"
-      className="pointer-events-none absolute inset-0 flex items-center justify-center"
+      className="pointer-events-none absolute inset-0 flex items-end justify-center pb-36"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
     >
-      <div className="rounded-2xl border border-white/10 bg-black/40 px-8 py-5 text-center backdrop-blur">
+      <div className="rounded-2xl border border-white/10 bg-black/60 px-8 py-5 text-center backdrop-blur">
         <div className="text-2xl font-black tracking-tight text-white">
           {text.title}
         </div>
-        <div className="mt-1 text-sm text-white/60">{text.detail}</div>
+        <div className="mt-1 text-sm text-white/85">{text.detail}</div>
       </div>
     </motion.div>
   );
@@ -63,7 +73,7 @@ function PauseOverlay() {
         <h2 className="mb-6 text-3xl font-bold text-white">Paused</h2>
         <div className="flex flex-col gap-3">
           <Button onClick={resume}>Resume</Button>
-          <Button variant="ghost" onClick={restart}>
+          <Button variant="ghost" onClick={() => restart()}>
             Restart flight
           </Button>
           <Button variant="ghost" onClick={toMenu}>
@@ -92,15 +102,11 @@ export function GameUI() {
       {inFlight && <HUD />}
       {phase === "flying" && <TouchControls />}
 
-      {/* Rendered once, unconditionally, so the ad loads on the very first
-          screen and its iframe is never torn down / reloaded on phase changes. */}
-      <AdBanner />
-
-      <AnimatePresence mode="wait">
-        {phase === "loading" && (
-          <LoadingScreen key="loading" progress={progress} />
+      {/* `initial={false}`: the static HTML must show the page, not opacity 0. */}
+      <AnimatePresence mode="wait" initial={false}>
+        {(phase === "loading" || phase === "menu") && (
+          <FrontPage key="front" progress={progress} />
         )}
-        {phase === "menu" && <MainMenu key="menu" />}
         {phase === "settings" && <SettingsPanel key="settings" />}
         {phase === "paused" && <PauseOverlay key="paused" />}
         {phase === "crashed" && <CrashOverlay key="crashed" />}

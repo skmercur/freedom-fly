@@ -13,40 +13,46 @@ import {
 } from "@/lib/constants";
 
 /**
- * Engine/propeller state.
+ * Engine/propeller state (non-reactive singleton).
  *
- * Lives OUTSIDE React for the same reason as `flight`: the prop pivot and the
- * blade/disc materials are mutated every frame, and routing that through
- * React state would re-render constantly. <Aircraft> registers the extracted
- * propeller here and calls `stepEngine` from its `useFrame`.
+ * Drives propeller spin (around the Blender-authored Z axis or legacy X axis),
+ * blade-to-motion-blur-disc crossfade, and rich telemetry into AudioEngine.
  */
 let visual: PropellerVisual | null = null;
-/** Current engine speed, eased toward the throttle-driven target. */
 let rpm = 0;
 
 export function registerPropeller(v: PropellerVisual | null): void {
   visual = v;
 }
 
-/**
- * Advance the engine by `dt` seconds. Rpm eases from PROP_RPM_IDLE toward
- * PROP_RPM_MAX with throttle — the piston-engine feel from MSFS, including
- * the spool-up lag. The engine only "runs" in the flying phase: parked in the
- * menu, paused, or after a crash the prop winds down to a stop. As rpm climbs,
- * the physical blades cross-fade into the motion-blur disc. The rpm and
- * airspeed also drive the synthesized engine-drone/wind loop.
- */
 export function stepEngine(dt: number): void {
-  const running = useGameStore.getState().phase === "flying";
-  const target = running
+  const phase = useGameStore.getState().phase;
+  const running = phase === "flying";
+  // The demo flight behind the front page turns the propeller, silently.
+  const target = running || phase === "menu" || phase === "settings"
     ? PROP_RPM_IDLE + flight.throttle * (PROP_RPM_MAX - PROP_RPM_IDLE)
     : 0;
   rpm = damp(rpm, target, PROP_RPM_SPOOL, dt);
 
-  audio().setFlightAudio(rpm / PROP_RPM_MAX, running ? flight.airspeed / 170 : 0);
+  const groundSpeed = flight.grounded
+    ? Math.hypot(flight.velocity.x, flight.velocity.z)
+    : 0;
+
+  audio().setFlightAudio({
+    rpmFrac: running ? rpm / PROP_RPM_MAX : 0,
+    speedFrac: running ? flight.airspeed / 170 : 0,
+    stallIntensity: running && flight.stalling && !flight.grounded ? 1 : 0,
+    overLimit: running && flight.overLimit,
+    groundRollFrac: running ? clamp(groundSpeed / 55, 0, 1) : 0,
+  });
 
   if (!visual) return;
-  visual.pivot.rotation.x += ((rpm / 60) * 2 * Math.PI) * dt;
+  const spinDelta = (rpm / 60) * 2 * Math.PI * dt;
+  if (visual.axis === "z") {
+    visual.pivot.rotation.z += spinDelta;
+  } else {
+    visual.pivot.rotation.x += spinDelta;
+  }
 
   const blur = clamp(
     (rpm / PROP_RPM_MAX - PROP_BLUR_START) / (PROP_BLUR_FULL - PROP_BLUR_START),
@@ -54,5 +60,7 @@ export function stepEngine(dt: number): void {
     1,
   );
   visual.discMaterial.opacity = blur * PROP_BLUR_DISC_OPACITY;
-  for (const m of visual.bladeMaterials) m.opacity = 1 - 0.85 * blur;
+  for (let i = 0; i < visual.bladeMaterials.length; i++) {
+    visual.bladeMaterials[i].opacity = 1 - 0.85 * blur;
+  }
 }

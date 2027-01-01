@@ -11,14 +11,16 @@ import { WIND_BASE_SPEED, WIND_GUST, WIND_VERTICAL } from "@/lib/constants";
  * subtracts this from ground velocity to get true airspeed, and the clouds
  * drift with it, so what you feel matches what you see.
  */
-export const wind = new THREE.Vector3(WIND_BASE_SPEED, 0, 0);
+export const wind = new THREE.Vector3(0, 0, -WIND_BASE_SPEED);
 
 let t = 0;
 
 export function stepWind(dt: number): void {
   t += dt;
-  // Heading wanders ±~55° around +x over a few minutes.
-  const dir = 0.6 * Math.sin(t * 0.021) + 0.35 * Math.sin(t * 0.0057 + 2.1);
+  // Blows up the valley (-Z) and wanders ±~45° over a few minutes, so the home
+  // runway gets a headwind for take-off and only a light crosswind.
+  const dir =
+    -Math.PI / 2 + 0.5 * Math.sin(t * 0.021) + 0.3 * Math.sin(t * 0.0057 + 2.1);
   // Two incommensurate envelopes multiplied = irregular gust bursts.
   const gust =
     WIND_GUST *

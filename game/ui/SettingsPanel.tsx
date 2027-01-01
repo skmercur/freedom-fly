@@ -8,21 +8,16 @@ import { Button, GlassPanel } from "./primitives";
 /** A labelled on/off pill switch. */
 function Toggle({
   label,
-  icon,
   on,
   onToggle,
 }: {
   label: string;
-  icon: string;
   on: boolean;
   onToggle: () => void;
 }) {
   return (
     <div className="flex items-center justify-between rounded-2xl bg-white/5 px-4 py-3">
-      <span className="flex items-center gap-2 font-medium text-white/85">
-        <span className="text-lg">{icon}</span>
-        {label}
-      </span>
+      <span className="font-medium text-white/85">{label}</span>
       <button
         onClick={onToggle}
         aria-pressed={on}
@@ -42,23 +37,25 @@ function Toggle({
   );
 }
 
-/** Settings: SFX / music toggles and master volume. */
+/** Settings: SFX / music / mouse steering toggles and master volume. */
 export function SettingsPanel() {
   const toMenu = useGameStore((s) => s.toMenu);
   const {
     soundEnabled,
     musicEnabled,
     mouseSteering,
+    flightAssist,
     volume,
     toggleSound,
     toggleMusic,
     toggleMouseSteering,
+    toggleFlightAssist,
     setVolume,
   } = useSettingsStore();
 
   return (
     <motion.div
-      className="pointer-events-auto absolute inset-0 flex items-center justify-center p-6"
+      className="pointer-events-auto absolute inset-0 flex items-center justify-center overflow-y-auto p-6"
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96 }}
@@ -72,28 +69,32 @@ export function SettingsPanel() {
         <div className="flex flex-col gap-3">
           <Toggle
             label="Sound Effects"
-            icon=""
             on={soundEnabled}
             onToggle={toggleSound}
           />
           <Toggle
             label="Music"
-            icon=""
             on={musicEnabled}
             onToggle={toggleMusic}
           />
           <Toggle
             label="Mouse Steering"
-            icon=""
             on={mouseSteering}
             onToggle={toggleMouseSteering}
           />
+          <Toggle
+            label="Flight Assist"
+            on={flightAssist}
+            onToggle={toggleFlightAssist}
+          />
+          <p className="-mt-1 px-4 text-xs text-white/50">
+            Assist levels the wings and prevents stalls. Turn it off for loops
+            and rolls.
+          </p>
 
           <div className="rounded-2xl bg-white/5 px-4 py-3">
             <div className="mb-2 flex items-center justify-between font-medium text-white/85">
-              <span className="flex items-center gap-2">
-                <span className="text-lg"></span> Volume
-              </span>
+              <span>Volume</span>
               <span className="text-white/50">{Math.round(volume * 100)}%</span>
             </div>
             <input

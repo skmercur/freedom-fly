@@ -2,28 +2,29 @@ import * as THREE from "three";
 import { PROP_CUT_X } from "@/lib/constants";
 
 /**
- * Propeller extraction for the Cessna model.
+ * Propeller binding & motion-blur disc controller.
  *
- * The asset ships with the spinner and blades merged into the same static mesh
- * as the fuselage (every node is a generic `Object_*`), so the prop can't be
- * found by name. Geometrically, though, there is a clean gap between the
- * cowling and the blade plane, so everything forward of `PROP_CUT_X` is
- * propeller. This module slices those triangles out of the airframe geometry,
- * re-parents them under a pivot on the prop axis, and adds a translucent
- * "motion blur" disc that fades in as rpm rises (the MSFS look).
+ * Preferred path (Blender-authored `cessna.glb`): binds directly to the named
+ * `PIVOT_Propeller` node (oriented along glTF -Z, spinning on local Z) and
+ * clones only the propeller's materials for opacity fade + motion-blur disc.
  *
- * The loader-cached geometry is never mutated: both the prop and the remaining
- * airframe get fresh geometries that share the original vertex buffers and
- * only filter the index list.
+ * Fallback path (legacy single-mesh GLBs): geometrically slices triangles
+ * forward of `PROP_CUT_X` along local X.
+ *
+ * Every allocated geometry and cloned material is tracked for explicit
+ * `dispose()` on unmount.
  */
-
 export interface PropellerVisual {
-  /** Group on the prop axis — spin its local X rotation to turn the prop. */
-  pivot: THREE.Group;
+  /** Group on the prop axis — spin its `axis` rotation to turn the prop. */
+  pivot: THREE.Object3D;
+  /** Local rotation axis of the prop shaft (`"z"` for Blender -Z nose, `"x"` legacy). */
+  axis: "x" | "z";
   /** Cloned blade materials; fade their opacity out as rpm rises. */
   bladeMaterials: THREE.Material[];
   /** Motion-blur disc material; fade its opacity in as rpm rises. */
   discMaterial: THREE.MeshBasicMaterial;
+  /** Dispose every cloned material and geometry created by this binding. */
+  dispose: () => void;
 }
 
 const _rel = new THREE.Matrix4();
@@ -34,21 +35,141 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _p = new THREE.Vector3();
 
+/** Procedural translucent radial-streaked spinning propeller blur CanvasTexture. */
+function makePropBlurTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const c = size / 2;
+
+  // Soft dark translucent disc ring
+  const rad = ctx.createRadialGradient(c, c, c * 0.16, c, c, c * 0.98);
+  rad.addColorStop(0.0, "rgba(24,28,34,0.0)");
+  rad.addColorStop(0.22, "rgba(24,28,34,0.48)");
+  rad.addColorStop(0.84, "rgba(30,34,40,0.28)");
+  rad.addColorStop(0.92, "rgba(220,40,35,0.42)"); // blurred red safety tip ring!
+  rad.addColorStop(0.97, "rgba(245,248,252,0.38)"); // crisp white tip streak
+  rad.addColorStop(1.0, "rgba(245,248,252,0.0)");
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, size, size);
+
+  // 3 swept semi-transparent motion-blur blade wedges (authentic photography look!)
+  ctx.save();
+  ctx.translate(c, c);
+  for (let i = 0; i < 3; i++) {
+    const a0 = (i / 3) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, c * 0.96, a0, a0 + 0.48);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(240,244,248,0.22)";
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Bind to a Blender-authored `PIVOT_Propeller` node (glTF -Z forward). */
+export function bindBlenderPropeller(
+  pivot: THREE.Object3D,
+): PropellerVisual | null {
+  if (pivot.userData.propBound) return null;
+  pivot.userData.propBound = true;
+
+  const bladeMaterials: THREE.Material[] = [];
+  let maxRadius = 0;
+  let bladeZSum = 0;
+  let bladeZCount = 0;
+
+  pivot.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = true;
+
+    // Clone materials so rpm fade never mutates shared loader cache
+    if (Array.isArray(mesh.material)) {
+      const cloned = mesh.material.map((m) => {
+        const c = m.clone();
+        c.transparent = true;
+        bladeMaterials.push(c);
+        return c;
+      });
+      mesh.material = cloned;
+    } else if (mesh.material) {
+      const c = mesh.material.clone();
+      c.transparent = true;
+      mesh.material = c;
+      bladeMaterials.push(c);
+    }
+
+    const pos = mesh.geometry?.attributes?.position;
+    if (!pos) return;
+    for (let i = 0; i < pos.count; i++) {
+      const r = Math.hypot(pos.getX(i), pos.getY(i));
+      if (r > maxRadius) maxRadius = r;
+    }
+    for (let i = 0; i < pos.count; i++) {
+      const r = Math.hypot(pos.getX(i), pos.getY(i));
+      if (r > maxRadius * 0.6) {
+        bladeZSum += pos.getZ(i);
+        bladeZCount++;
+      }
+    }
+  });
+
+  if (maxRadius <= 0.01) return null;
+
+  const bladeZ = bladeZCount > 0 ? bladeZSum / bladeZCount : 0;
+  const discGeo = new THREE.CircleGeometry(maxRadius, 48);
+  const discTex = makePropBlurTexture();
+  const discMaterial = new THREE.MeshBasicMaterial({
+    map: discTex,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const disc = new THREE.Mesh(discGeo, discMaterial);
+  disc.position.set(0, 0, bladeZ);
+  pivot.add(disc);
+
+  return {
+    pivot,
+    axis: "z",
+    bladeMaterials,
+    discMaterial,
+    dispose: () => {
+      pivot.remove(disc);
+      discGeo.dispose();
+      discTex.dispose();
+      discMaterial.dispose();
+      for (const m of bladeMaterials) m.dispose();
+    },
+  };
+}
+
 /**
- * Detach the propeller from a loaded <GltfModel> container. Returns the parts
- * the caller animates, or null when no propeller-shaped geometry was found.
- * Safe to call more than once on the same container (a no-op after the first).
+ * Detach or bind the propeller from a loaded aircraft container.
+ * Uses Blender `PIVOT_Propeller` when present; otherwise falls back to
+ * geometric triangle slicing at `cutX`.
  */
 export function extractPropeller(
   container: THREE.Object3D,
   cutX: number = PROP_CUT_X,
 ): PropellerVisual | null {
+  const namedPivot = container.getObjectByName("PIVOT_Propeller");
+  if (namedPivot) {
+    return bindBlenderPropeller(namedPivot);
+  }
+
   if (container.userData.propExtracted) return null;
   container.userData.propExtracted = true;
 
-  // <GltfModel> wraps the model in a single scaled + re-centered child group;
-  // its transform converts model-space units (where PROP_CUT_X lives) into
-  // container-space ones.
   const root = container.children[0];
   if (!root || root.scale.x <= 0) return null;
   const cut = root.scale.x * cutX + root.position.x;
@@ -56,7 +177,6 @@ export function extractPropeller(
   container.updateMatrixWorld(true);
   _inv.copy(container.matrixWorld).invert();
 
-  // --- Pass 1: classify every triangle as prop vs airframe ---------------
   interface Source {
     mesh: THREE.Mesh;
     rel: THREE.Matrix4;
@@ -68,7 +188,7 @@ export function extractPropeller(
   container.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
-    if (Array.isArray(mesh.material)) return; // groups would break re-indexing
+    if (Array.isArray(mesh.material)) return;
     const geo = mesh.geometry as THREE.BufferGeometry;
     const pos = geo.attributes.position;
     if (!pos) return;
@@ -76,7 +196,7 @@ export function extractPropeller(
     _rel.multiplyMatrices(_inv, mesh.matrixWorld);
     if (!geo.boundingBox) geo.computeBoundingBox();
     _box.copy(geo.boundingBox!).applyMatrix4(_rel);
-    if (_box.min.x >= cut) return; // whole mesh sits behind the cut plane
+    if (_box.min.x >= cut) return;
 
     const src: Source = {
       mesh,
@@ -101,10 +221,6 @@ export function extractPropeller(
 
   if (sources.length === 0) return null;
 
-  // --- Pass 2: locate the prop axis --------------------------------------
-  // The spinner tip is the foremost prop vertex; the crank axis runs through
-  // it. Blade radius is the max distance from that axis, and the blade plane
-  // (for the blur disc) is the mean x of the fast-moving outer geometry.
   let tipX = Infinity;
   let hubY = 0;
   let hubZ = 0;
@@ -141,40 +257,33 @@ export function extractPropeller(
   }
   const bladeX = bladeXCount > 0 ? bladeXSum / bladeXCount : tipX;
 
-  // --- Pass 3: rebuild geometries ----------------------------------------
-  // The pivot sits on the prop axis; x is irrelevant for an X-axis spin, so
-  // the spinner tip's x is as good as any.
   const pivot = new THREE.Group();
   pivot.name = "PropellerPivot";
   pivot.position.set(tipX, hubY, hubZ);
   container.add(pivot);
 
   const bladeMaterials: THREE.Material[] = [];
+  const createdGeometries: THREE.BufferGeometry[] = [];
   const propMeshes: THREE.Mesh[] = [];
 
   for (const src of sources) {
     const geo = src.mesh.geometry;
-
-    // A view over the same vertex buffers with a filtered index — the
-    // loader's cached original geometry is never mutated.
     const slice = (indices: number[]): THREE.BufferGeometry => {
       const g = new THREE.BufferGeometry();
       for (const [name, attr] of Object.entries(geo.attributes)) {
         g.setAttribute(name, attr);
       }
       g.setIndex(indices);
+      createdGeometries.push(g);
       return g;
     };
 
-    // Airframe keeps every triangle behind the cut.
     if (src.restIndices.length > 0) {
       src.mesh.geometry = slice(src.restIndices);
     } else {
       src.mesh.visible = false;
     }
 
-    // Blades keep the source material's texture but get a private clone so
-    // rpm cross-fade never dims the rest of the airframe.
     const bladeMat = (src.mesh.material as THREE.Material).clone();
     bladeMat.transparent = true;
     bladeMaterials.push(bladeMat);
@@ -186,14 +295,13 @@ export function extractPropeller(
     propMeshes.push(propMesh);
   }
 
-  // Re-parent the blades under the pivot, preserving their world transform.
   container.updateMatrixWorld(true);
   for (const propMesh of propMeshes) {
     pivot.attach(propMesh);
   }
 
-  // --- Pass 4: motion-blur disc ------------------------------------------
-  // A soft dark disc at the blade plane that fades in as the blades fade out.
+  const discGeo = new THREE.CircleGeometry(radius, 40);
+  createdGeometries.push(discGeo);
   const discMaterial = new THREE.MeshBasicMaterial({
     color: "#14181d",
     transparent: true,
@@ -201,13 +309,20 @@ export function extractPropeller(
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 48),
-    discMaterial,
-  );
-  disc.rotation.y = Math.PI / 2; // face along the prop axis (container X)
-  disc.position.set(bladeX - tipX, 0, 0); // pivot-local: pivot sits at the tip
+  const disc = new THREE.Mesh(discGeo, discMaterial);
+  disc.rotation.y = Math.PI / 2;
+  disc.position.set(bladeX - tipX, 0, 0);
   pivot.add(disc);
 
-  return { pivot, bladeMaterials, discMaterial };
+  return {
+    pivot,
+    axis: "x",
+    bladeMaterials,
+    discMaterial,
+    dispose: () => {
+      for (const g of createdGeometries) g.dispose();
+      for (const m of bladeMaterials) m.dispose();
+      discMaterial.dispose();
+    },
+  };
 }
