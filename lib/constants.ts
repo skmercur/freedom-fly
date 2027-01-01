@@ -9,7 +9,7 @@
 // --- Models & Textures (served from /public) ------------------------------
 /** Player aircraft (Blender multi-LOD + PIVOT_Propeller, nose along -Z). */
 // Models are cached as immutable for a year: raise `v` whenever the file changes.
-export const AIRCRAFT_MODEL_URL = "/models/cessna.glb?v=2";
+export const AIRCRAFT_MODEL_URL = "/models/cessna.glb?v=3";
 /** The same aircraft torn into parts (scripts/blender/wreck.py). */
 export const WRECK_MODEL_URL = "/models/wreck.glb?v=2";
 /** Home airfield complex (Blender trim-sheeted multi-LOD, strip along Z). */

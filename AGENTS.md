@@ -370,7 +370,7 @@ flowchart LR
 #### Currently Shipped Runtime Models (`public/models/`)
 | File | Size | Compression / Extensions | Meshes / Mats / Textures | Runtime Notes |
 | :--- | :---: | :--- | :---: | :--- |
-| `cessna.glb` | 0.25 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp` | 29 / 28 / 22 WebP | Compressed from `assets/airplane/cessna_210a_centurion.glb` (6.09 MB). Nose along `-Z`. The propeller (`SM_Prop_Blades`, `SM_Prop_Spinner`, `SM_Prop_Blur` under `PIVOT_Propeller`) is built by `scripts/blender/propeller.py`. |
+| `cessna.glb` | 0.25 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp` | 29 / 28 / 22 WebP | Compressed from `assets/airplane/cessna_210a_centurion.glb` (6.09 MB). Nose along `-Z`. The propeller (`SM_Prop_Blades`, `SM_Prop_Spinner`, `SM_Prop_Blur` under `PIVOT_Propeller`) is built by `scripts/blender/propeller.py`; the Algerian flag on the fin is painted into the livery by `scripts/aircraft_flag.py`. |
 | `airfield.glb` | 0.14 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 LODs, trim sheet | Built by `scripts/blender/airfield.py`. LOD0 is also the ground collider. |
 | `trees.glb` | 0.09 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 species × 2 LODs | Built by `scripts/blender/trees.py`, with the foliage and impostor atlases. |
 | `rocks.glb` | 0.04 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 shapes × 2 LODs | Built by `scripts/blender/trees.py`. |
