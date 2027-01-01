@@ -6,13 +6,15 @@ import {
 } from "three-mesh-bvh";
 import { GROUND_PROBE_HEIGHT } from "@/lib/constants";
 import { sampleTerrainHeight } from "@/game/systems/proceduralWorld";
+import { roofHeightAt } from "@/game/systems/cityState";
 
 /**
  * Unified Ground & Collision Query System.
  *
- * Combines two layers into one fast `groundHeightAt(x, z)` query:
+ * Combines three layers into one fast `groundHeightAt(x, z)` query:
  *   1. O(1) analytical procedural terrain heightfield (`sampleTerrainHeight`)
- *   2. BVH-accelerated mesh colliders (e.g. the runway deck & hangars)
+ *   2. Roofs of the streamed city (`roofHeightAt`)
+ *   3. BVH-accelerated mesh colliders (runway deck, hangars, landmarks)
  *
  * Every registered BVH collider has explicit bounds-tree disposal on removal.
  */
@@ -80,7 +82,7 @@ export function terrainReady(): boolean {
  * max(procedural terrain, BVH colliders like the runway).
  */
 export function groundHeightAt(x: number, z: number): number {
-  let highest = sampleTerrainHeight(x, z);
+  let highest = Math.max(sampleTerrainHeight(x, z), roofHeightAt(x, z));
 
   // BVH mesh colliders (runway deck, apron, hangar, control tower)
   if (colliders.length > 0) {

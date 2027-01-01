@@ -16,6 +16,7 @@ export type GamePhase =
 export type CrashReason =
   | "terrain"
   | "trees"
+  | "building"
   | "water"
   | "gear"
   | "overstress";
@@ -26,5 +27,8 @@ export type WindLevel = "calm" | "light" | "moderate" | "strong";
 /** Aircraft lights: everything, position lights only, or dark. */
 export type LightMode = "all" | "nav" | "off";
 
+/** Graphics profile: chosen for the device, or forced. */
+export type GraphicsMode = "auto" | "light" | "full";
+
 /** Where a flight begins. */
-export type SpawnPoint = "runway" | "air";
+export type SpawnPoint = "runway" | "air" | "algiers";

@@ -16,6 +16,8 @@ interface GameState {
   flightId: number;
   /** Where the current and next respawned flights begin. */
   spawnPoint: SpawnPoint;
+  /** The flight waits for the world around its start to load. */
+  arriving: boolean;
 
   /** Menu → runway or air. The actual spawn is performed by <FlightRig>. */
   start: (from?: SpawnPoint) => void;
@@ -39,6 +41,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   started: false,
   flightId: 0,
   spawnPoint: "runway",
+  arriving: false,
 
   start: (from) => {
     resetInput();

@@ -63,7 +63,7 @@ export function Radio() {
       ref={box}
       role="status"
       style={{ opacity: 0, transition: "opacity 180ms" }}
-      className="absolute left-1/2 top-5 w-max max-w-[min(30rem,48vw)] -translate-x-1/2 rounded-lg bg-black/55 px-4 py-2 text-center text-sm text-balance text-white sm:text-base"
+      className="absolute left-1/2 top-5 w-max max-w-[min(30rem,48vw)] upright:top-40 upright:max-w-[calc(100vw-2rem)] touch:text-sm -translate-x-1/2 rounded-lg bg-black/55 px-4 py-2 text-center text-sm text-balance text-white sm:text-base"
     >
       <span className="mr-2 font-semibold text-teal-300">Tower</span>
       <span ref={line} />

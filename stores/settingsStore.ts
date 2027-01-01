@@ -2,12 +2,13 @@ import { create } from "zustand";
 import { loadJSON, saveJSON } from "@/lib/storage";
 import { setMouseAxes } from "@/game/systems/input";
 import {
+  GRAPHICS_MODES,
   LIGHT_MODES,
   nextLightMode,
   nextWindLevel,
   WIND_ORDER,
 } from "@/lib/options";
-import type { LightMode, WindLevel } from "@/types/game";
+import type { GraphicsMode, LightMode, WindLevel } from "@/types/game";
 
 const KEY = "freedom-fly:settings";
 
@@ -22,6 +23,8 @@ interface PersistedSettings {
   towerRadio: boolean;
   windLevel: WindLevel;
   lights: LightMode;
+  /** Takes effect when the page is loaded again. */
+  graphics: GraphicsMode;
   volume: number;
 }
 
@@ -33,6 +36,7 @@ const DEFAULTS: PersistedSettings = {
   towerRadio: true,
   windLevel: "light",
   lights: "all",
+  graphics: "auto",
   volume: 0.7,
 };
 
@@ -46,6 +50,7 @@ interface SettingsState extends PersistedSettings {
   cycleWind: () => void;
   setLights: (mode: LightMode) => void;
   cycleLights: () => void;
+  setGraphics: (mode: GraphicsMode) => void;
   setVolume: (v: number) => void;
 }
 
@@ -56,6 +61,7 @@ function loadSettings(): PersistedSettings {
   const s = { ...DEFAULTS, ...loadJSON<Partial<PersistedSettings>>(KEY, DEFAULTS) };
   if (!WIND_ORDER.includes(s.windLevel)) s.windLevel = DEFAULTS.windLevel;
   if (!LIGHT_MODES.includes(s.lights)) s.lights = DEFAULTS.lights;
+  if (!GRAPHICS_MODES.includes(s.graphics)) s.graphics = DEFAULTS.graphics;
   return s;
 }
 
@@ -109,6 +115,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   cycleLights: () => get().setLights(nextLightMode(get().lights)),
+
+  setGraphics: (graphics) => {
+    set({ graphics });
+    persist({ ...get(), graphics });
+  },
 
   setVolume: (v) => {
     const volume = Math.max(0, Math.min(1, v));

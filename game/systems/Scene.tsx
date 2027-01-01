@@ -7,6 +7,8 @@ import { Clouds } from "@/game/effects/Clouds";
 import { CrashEffects } from "@/game/effects/CrashEffects";
 import { Terrain } from "@/game/entities/Terrain";
 import { RiverWater } from "@/game/entities/RiverWater";
+import { Sea } from "@/game/entities/Sea";
+import { City } from "@/game/entities/City";
 import { Scenery } from "@/game/entities/Scenery";
 import { Runway } from "@/game/entities/Runway";
 import { Wreckage } from "@/game/entities/Wreckage";
@@ -49,6 +51,8 @@ export function Scene() {
       <FlightRig />
       <Terrain />
       <RiverWater />
+      <Sea />
+      <City />
       <Runway />
       <Scenery />
       <Clouds />

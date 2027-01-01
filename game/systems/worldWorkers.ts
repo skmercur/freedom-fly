@@ -1,4 +1,5 @@
 import type { ScatterData, TileData } from "@/game/systems/worldTiles";
+import { quality } from "@/game/systems/quality";
 import type { WorldReply, WorldRequest } from "@/game/systems/world.worker";
 
 /**
@@ -112,5 +113,5 @@ export class WorldWorkerPool {
 /** Leave cores for the main and GPU threads. */
 export function worldWorkerCount(): number {
   const cores = navigator.hardwareConcurrency || 4;
-  return Math.max(1, Math.min(5, cores - 3));
+  return Math.max(1, Math.min(quality().maxWorkers, cores - 3));
 }

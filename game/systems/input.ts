@@ -27,11 +27,11 @@ export const input: InputAxes = zeroAxes();
 
 const keyboard = zeroAxes();
 const gamepad = zeroAxes();
-const stick = { pitch: 0, roll: 0 };
+const stick = { pitch: 0, roll: 0, yaw: 0 };
 const mouse = { pitch: 0, roll: 0, yaw: 0 };
 
-/** Horizontal mouse aim banks the wings and adds this much rudder with it. */
-const MOUSE_RUDDER = 0.2;
+/** Mouse and touch have no rudder of their own: banking adds this much. */
+const COORDINATED_RUDDER = 0.2;
 
 /**
  * Absolute throttle request (0..1) from the touch slider or a preset key.
@@ -51,7 +51,7 @@ function recompute(): void {
     -1,
     1,
   );
-  input.yaw = clamp(keyboard.yaw + gamepad.yaw + mouse.yaw, -1, 1);
+  input.yaw = clamp(keyboard.yaw + gamepad.yaw + stick.yaw + mouse.yaw, -1, 1);
   input.throttle = clamp(keyboard.throttle + gamepad.throttle, -1, 1);
 }
 
@@ -70,6 +70,7 @@ export function setGamepadAxes(axes: InputAxes): void {
 export function setStickAxis(x: number, y: number): void {
   stick.roll = clamp(x, -1, 1);
   stick.pitch = clamp(y, -1, 1);
+  stick.yaw = stick.roll * COORDINATED_RUDDER;
   recompute();
 }
 
@@ -78,7 +79,7 @@ export function setMouseAxes(x: number, y: number): void {
   const roll = clamp(x, -1, 1);
   mouse.roll = roll;
   mouse.pitch = clamp(y, -1, 1);
-  mouse.yaw = roll * MOUSE_RUDDER; // coordinate the turn with the bank
+  mouse.yaw = roll * COORDINATED_RUDDER; // coordinate the turn with the bank
   recompute();
 }
 
@@ -99,6 +100,7 @@ export function resetInput(): void {
   Object.assign(gamepad, zeroAxes());
   stick.pitch = 0;
   stick.roll = 0;
+  stick.yaw = 0;
   mouse.pitch = 0;
   mouse.roll = 0;
   mouse.yaw = 0;

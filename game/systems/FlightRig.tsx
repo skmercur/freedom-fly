@@ -6,7 +6,8 @@ import { Aircraft } from "@/game/entities/Aircraft";
 import { flight, resetFlight, stepFlight } from "@/game/systems/flight";
 import { resolveGroundContact } from "@/game/systems/groundContact";
 import { initPhysics, teleportBody } from "@/game/systems/physics";
-import { groundHeightAt } from "@/game/systems/terrain";
+import { groundHeightAt, terrainReady } from "@/game/systems/terrain";
+import { cityReady } from "@/game/systems/cityState";
 import { atcCrash, resetAtc, stepAtc } from "@/game/systems/atc";
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
 import { gamepadConfirm, pollGamepad } from "@/game/systems/gamepad";
@@ -24,6 +25,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import type { CrashReason, GamePhase } from "@/types/game";
 import {
   AIR_START,
+  ALGIERS_START,
   CAMERA_DISTANCE,
   CAMERA_HEIGHT,
   CAMERA_LOOK_AHEAD,
@@ -42,6 +44,11 @@ import {
 } from "@/lib/constants";
 
 const freeLook = { active: false, yaw: 0, pitch: 0 };
+/** Finger dragging the view, and where it last was. */
+const lookTouch = { id: -1, x: 0, y: 0 };
+/** Narrower views than this move the camera back to fit the wings in. */
+const FIT_ASPECT = 0.8;
+const FIT_MAX = 1.7;
 
 const MOUSE_DEADZONE = 0.1;
 const MOUSE_FULL_AT = 0.85;
@@ -85,15 +92,37 @@ function isDemo(phase: GamePhase): boolean {
   return phase === "loading" || phase === "menu" || phase === "settings";
 }
 
-/** Park a new aircraft on the runway, or release it above the river. */
+/** When the current flight began to wait for its surroundings, or 0. */
+let arrivingSince = 0;
+/** Fly anyway after this long (milliseconds). */
+const ARRIVAL_TIMEOUT = 25000;
+
+/** Hold a flight that starts far away until there is a world around it. */
+function waitForWorld(): boolean {
+  if (arrivingSince === 0) return false;
+  const waited = performance.now() - arrivingSince;
+  const city = useGameStore.getState().spawnPoint !== "algiers" || cityReady();
+  // The terrain only notices the jump after this frame, hence the minimum.
+  if (waited < ARRIVAL_TIMEOUT && (waited < 150 || !terrainReady() || !city)) return true;
+  arrivingSince = 0;
+  useGameStore.setState({ arriving: false });
+  return false;
+}
+
+/** Park a new aircraft on the runway, or release it in the air. */
 function spawn(): void {
   endWreck();
   resolveHomeBase();
   const { phase, spawnPoint } = useGameStore.getState();
+  const from = flight.position.x;
+  const fromZ = flight.position.z;
   if (!isDemo(phase) && spawnPoint === "runway") {
     const x = homeBase.x + RUNWAY_START.x;
     _spawn.set(x, groundHeightAt(x, RUNWAY_START.z) + GROUND_CLEARANCE, RUNWAY_START.z);
     resetFlight(_spawn, RUNWAY_START.heading, 0);
+  } else if (!isDemo(phase) && spawnPoint === "algiers") {
+    _spawn.set(ALGIERS_START.x, RIVER_WATER_Y + ALGIERS_START.altitude, ALGIERS_START.z);
+    resetFlight(_spawn, ALGIERS_START.heading, ALGIERS_START.speed);
   } else {
     _spawn.set(
       AIR_START.x,
@@ -101,6 +130,11 @@ function spawn(): void {
       AIR_START.z,
     );
     resetFlight(_spawn, AIR_START.heading, AIR_START.speed);
+  }
+  const far = Math.hypot(_spawn.x - from, _spawn.z - fromZ) > 6000;
+  arrivingSince = !isDemo(phase) && far ? performance.now() : 0;
+  if (useGameStore.getState().arriving !== arrivingSince > 0) {
+    useGameStore.setState({ arriving: arrivingSince > 0 });
   }
   resetAtc();
   freeLook.yaw = 0;
@@ -143,20 +177,37 @@ export function FlightRig() {
   }, [phase, flightId]);
 
   useEffect(() => {
+    const look = (dx: number, dy: number) => {
+      freeLook.yaw -= dx * 0.005;
+      freeLook.pitch = THREE.MathUtils.clamp(freeLook.pitch + dy * 0.004, -0.4, 1.1);
+    };
     const onPointerDown = (e: PointerEvent) => {
       if (e.button === 2) freeLook.active = true;
+      // A finger on the open view looks around; one on a control does not.
+      if (e.pointerType === "touch" && lookTouch.id < 0 && e.target instanceof HTMLCanvasElement) {
+        lookTouch.id = e.pointerId;
+        lookTouch.x = e.clientX;
+        lookTouch.y = e.clientY;
+        freeLook.active = true;
+      }
     };
     const onPointerUp = (e: PointerEvent) => {
       if (e.button === 2) freeLook.active = false;
+      if (e.pointerId === lookTouch.id) {
+        lookTouch.id = -1;
+        freeLook.active = false;
+      }
     };
     const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === "touch") {
+        if (e.pointerId !== lookTouch.id) return;
+        look(e.clientX - lookTouch.x, e.clientY - lookTouch.y);
+        lookTouch.x = e.clientX;
+        lookTouch.y = e.clientY;
+        return;
+      }
       if (freeLook.active) {
-        freeLook.yaw -= e.movementX * 0.005;
-        freeLook.pitch = THREE.MathUtils.clamp(
-          freeLook.pitch + e.movementY * 0.004,
-          -0.4,
-          1.1,
-        );
+        look(e.movementX, e.movementY);
         return;
       }
       if (e.pointerType !== "mouse") return;
@@ -171,11 +222,13 @@ export function FlightRig() {
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("contextmenu", onContextMenu);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("contextmenu", onContextMenu);
     };
@@ -186,7 +239,6 @@ export function FlightRig() {
     return registerFrameTask(FrameStage.SIM, (state, dt) => {
       const camera = state.camera;
       const store = useGameStore.getState();
-      const flying = store.phase === "flying";
       const demo = isDemo(store.phase);
 
       // Respawn before anything is simulated. In a React effect, a frame could
@@ -199,15 +251,17 @@ export function FlightRig() {
       }
 
       setWindLevel(useSettingsStore.getState().windLevel);
+      const flying = store.phase === "flying" && !waitForWorld();
       if (flying) {
         pollGamepad();
         flight.assist = useSettingsStore.getState().flightAssist;
         stepFlight(dt);
         flight.flightTime += dt;
 
+        const sink = -flight.velocity.y;
         const contact = resolveGroundContact(dt);
         if (contact === "touchdown") {
-          audio().touchdown();
+          audio().touchdown(sink);
           addTrauma(0.25);
         } else if (contact !== "none") {
           crash(contact);
@@ -285,6 +339,8 @@ export function FlightRig() {
           .multiplyScalar(CAMERA_DISTANCE)
           .addScaledVector(WORLD_UP, CAMERA_HEIGHT);
       }
+      const aspect = state.size.width / state.size.height;
+      if (aspect < FIT_ASPECT) _camTarget.multiplyScalar(Math.min(FIT_MAX, FIT_ASPECT / aspect));
       // Smooth the boom, not the position, so speed never stretches the gap.
       if (cameraCut) {
         _camOffset.copy(_camTarget);

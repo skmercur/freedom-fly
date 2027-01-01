@@ -1,4 +1,4 @@
-import type { LightMode, WindLevel } from "@/types/game";
+import type { GraphicsMode, LightMode, WindLevel } from "@/types/game";
 
 /** Cyclic player options, shared by the keyboard, gamepad, touch and menus. */
 export const WIND_ORDER: readonly WindLevel[] = ["calm", "light", "moderate", "strong"];
@@ -16,6 +16,12 @@ export const WIND_LABELS: Record<WindLevel, string> = {
   light: "Light",
   moderate: "Moderate",
   strong: "Strong",
+};
+export const GRAPHICS_MODES: readonly GraphicsMode[] = ["auto", "light", "full"];
+export const GRAPHICS_LABELS: Record<GraphicsMode, string> = {
+  auto: "Auto",
+  light: "Phone",
+  full: "Full",
 };
 export const LIGHT_LABELS: Record<LightMode, string> = {
   all: "All",

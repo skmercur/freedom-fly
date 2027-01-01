@@ -26,6 +26,19 @@ unknown) and `engine/prop_81in2v.xml`. The propeller file carries no note of its
 
 Anyone who wants to sell a product built on this repository should replace that data first.
 
+## Algiers
+
+- **Buildings, streets, coast and river**: © OpenStreetMap contributors, https://www.openstreetmap.org/copyright.
+  `public/data/algiers.bin`, `public/textures/algiers_mask*.webp` and the coast, green and river tables in
+  `lib/algiers.json` are derived from OpenStreetMap and are available under the
+  [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Building heights that
+  OpenStreetMap does not have are estimates. `scripts/algiers/` shows how the files are made.
+- **Ground colours** (`public/textures/algiers_albedo*.webp`): Sentinel-2 cloudless - https://s2maps.eu by
+  EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Regraded and cropped.
+- **Relief** (`relief` in `lib/algiers.json`): Terrain Tiles by Mapzen, https://registry.opendata.aws/terrain-tiles/.
+  Elevation from SRTM and GMTED2010, courtesy of the U.S. Geological Survey, and ETOPO1, courtesy of NOAA.
+
 ## Poly Haven
 
 Terrain, bark and airfield textures are made from https://polyhaven.com materials (CC0).

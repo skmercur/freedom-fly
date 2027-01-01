@@ -43,7 +43,10 @@ import {
 import { cloudShadow, groundWind, sunDirection } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
 import { TREE_HEIGHTS as HEIGHTS } from "@/game/systems/obstacles";
-import { TREE_FAR_DIST, TREE_FULL_DIST } from "@/lib/constants";
+import { ALGIERS_Z } from "@/lib/constants";
+import { quality } from "@/game/systems/quality";
+
+const Q = quality();
 
 /**
  * Sunlight on foliage: wrapped diffuse only. Three fixes f90 at 1 for direct
@@ -99,6 +102,11 @@ const treeTint = Fn(([seed]: [Node<"float">]) =>
   ),
 );
 
+/** Pines and olives of the coast are darker and greyer than valley trees. */
+const climate = Fn(([z]: [Node<"float">]) =>
+  mix(vec3(0.66, 0.54, 0.74), vec3(1), smoothstep(ALGIERS_Z + 7200, ALGIERS_Z + 9800, z)),
+);
+
 /** Light leaking through needles toward a viewer looking into the sun. */
 function translucency(albedo: Node<"vec3">, lit: Node<"float">) {
   const view = normalize(positionWorld.sub(cameraPosition));
@@ -137,12 +145,12 @@ export function createImpostorMaterial(
 
   // Shrink away at the far limit rather than popping.
   const fade = smoothstep(
-    TREE_FAR_DIST,
-    mix(float(TREE_FULL_DIST), float(TREE_FAR_DIST * 0.9), hash(seed.add(5))),
+    Q.trees.far,
+    mix(float(Q.trees.full), float(Q.trees.far * 0.9), hash(seed.add(5))),
     dist,
   );
   // Survivors widen with distance so a thinned forest keeps its cover.
-  const widen = mix(1, 1.5, smoothstep(1100, TREE_FAR_DIST, dist));
+  const widen = mix(1, 1.5, smoothstep(1100, Q.trees.far, dist));
   const size = height.mul(1.06).mul(fade);
   const corner = positionGeometry.xy;
   const world = centre
@@ -165,7 +173,7 @@ export function createImpostorMaterial(
   const vUp = varying(up);
   const vDir = varying(dir);
   const vSun = varying(sun);
-  const vTint = varying(treeTint(seed));
+  const vTint = varying(treeTint(seed).mul(climate(inst.z)));
 
   const sample = texture(albedoTex, atlasUv);
   const n = texture(normalTex, atlasUv).rgb.mul(2).sub(1);
@@ -208,7 +216,9 @@ export function createFoliageMaterial(
   const vTint = varying(treeTint(seed));
   // The atlas stores foliage at 3x for 8-bit precision. Bark is not tinted.
   const isBark = uv().x.greaterThan(0.505).and(uv().y.greaterThan(0.505));
-  const albedo = sample.rgb.div(3).mul(isBark.select(vec3(1), vTint));
+  const albedo = sample.rgb
+    .div(3)
+    .mul(isBark.select(vec3(1), vTint.mul(climate(positionWorld.z))));
 
   const mat = new FoliageMaterial({
     metalness: 0,

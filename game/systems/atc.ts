@@ -155,6 +155,11 @@ export function resetAtc(): void {
   wind = windLevel();
   atc.inbound = false;
   atc.stage = flight.grounded ? "ground" : "enroute";
+  // Flights that start over Algiers are out of radio range.
+  if (fieldDistance() > ATC_AIRSPACE) {
+    atc.stage = "outside";
+    return;
+  }
   // The wind needs a moment to settle before it can be read out.
   queue.push({ call: [], at: 1.5, urgent: false });
 }
@@ -220,7 +225,7 @@ function watchFlight(): void {
   wasGrounded = false;
 
   const landing = flight.gearDown && flight.altitude < 30 && onAirfield();
-  if (clock > nextTerrain && flight.altitude > 15 && !landing && terrainAhead()) {
+  if (atc.stage !== "outside" && clock > nextTerrain && flight.altitude > 15 && !landing && terrainAhead()) {
     nextTerrain = clock + 20;
     warn(["callsign", "terrain"]);
     return;

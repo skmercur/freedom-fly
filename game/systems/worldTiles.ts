@@ -3,6 +3,7 @@ import {
   TERRAIN_TILE_SEGS,
   TREE_SPACING,
 } from "@/lib/constants";
+import { algiersWeight, nearAlgiers } from "@/game/systems/algiers";
 import {
   hash2D,
   occlusionFromRings,
@@ -38,10 +39,11 @@ export interface TileData {
 const BORDER = 2;
 const GRID = ROW + BORDER * 2;
 const _grid = new Float64Array(GRID * GRID);
-const BN = N / 2;
-const BROW = BN + 1;
-const _ao = new Float32Array(BROW * BROW);
-const _sun = new Float32Array(BROW * BROW);
+/** Light is baked at every second vertex, or every fourth on the finest tiles,
+ *  where it changes over far longer distances than the ground does. */
+const FINE_TILE = 640;
+const _ao = new Float32Array((N / 2 + 1) ** 2);
+const _sun = new Float32Array((N / 2 + 1) ** 2);
 
 const RING: readonly [number, number][] = [
   [1, 0],
@@ -84,22 +86,23 @@ export function buildTerrainTile(x0: number, z0: number, size: number): TileData
   }
   const H = (i: number, j: number) => _grid[(j + BORDER) * GRID + i + BORDER];
 
+  const stride = size <= FINE_TILE ? 4 : 2;
+  const BROW = N / stride + 1;
   for (let j = 0; j < BROW; j++) {
     for (let i = 0; i < BROW; i++) {
-      bakeLight(x0 + i * 2 * step, z0 + j * 2 * step, _light);
+      bakeLight(x0 + i * stride * step, z0 + j * stride * step, _light);
       _ao[j * BROW + i] = _light.ao;
       _sun[j * BROW + i] = _light.sun;
     }
   }
-  const halfSample = (f: Float32Array, i: number, j: number) => {
-    const i0 = i >> 1;
-    const j0 = j >> 1;
-    const i1 = i0 + (i & 1);
-    const j1 = j0 + (j & 1);
-    return (
-      (f[j0 * BROW + i0] + f[j0 * BROW + i1] + f[j1 * BROW + i0] + f[j1 * BROW + i1]) /
-      4
-    );
+  const lightAt = (f: Float32Array, i: number, j: number) => {
+    const i0 = Math.min(Math.floor(i / stride), BROW - 2);
+    const j0 = Math.min(Math.floor(j / stride), BROW - 2);
+    const u = i / stride - i0;
+    const v = j / stride - j0;
+    const a = f[j0 * BROW + i0] * (1 - u) + f[j0 * BROW + i0 + 1] * u;
+    const b = f[(j0 + 1) * BROW + i0] * (1 - u) + f[(j0 + 1) * BROW + i0 + 1] * u;
+    return a * (1 - v) + b * v;
   };
 
   let minY = Infinity;
@@ -150,8 +153,8 @@ export function buildTerrainTile(x0: number, z0: number, size: number): TileData
       mask[v * 4 + 1] = m.snow * 255;
       mask[v * 4 + 2] = m.gravel * 255;
       mask[v * 4 + 3] = m.dry * 255;
-      bake[v * 4] = halfSample(_ao, i, j) * 255;
-      bake[v * 4 + 1] = halfSample(_sun, i, j) * 255;
+      bake[v * 4] = lightAt(_ao, i, j) * 255;
+      bake[v * 4 + 1] = lightAt(_sun, i, j) * 255;
     }
   }
 
@@ -233,6 +236,8 @@ export function buildScatterCell(cx: number, cz: number): ScatterData {
   const per = Math.floor(S / TREE_SPACING);
   const pitch = S / per;
   const trees: number[][] = [];
+  // In the city trees only stand in its parks and woods.
+  const city = nearAlgiers(z0) && algiersWeight(x0 + S / 2, z0 + S / 2) > 0.3;
   let minY = Infinity;
   let maxY = -Infinity;
 
@@ -275,10 +280,10 @@ export function buildScatterCell(cx: number, cz: number): ScatterData {
       const slope = Math.hypot(gx, gz);
       const m = surfaceMasks(x, z, h, slope, -gz * inv);
       // A few lone trees stand in open pasture outside closed forest.
-      const lone = m.gravel < 0.1 && slope < 0.5 && h > 84 && h < 700 ? 0.012 : 0;
+      const lone = !city && m.gravel < 0.1 && slope < 0.5 && h > 84 && h < 700 ? 0.012 : 0;
       // Shrubs gather in drifts along the meadows and up to the forest edge.
       const shrub =
-        m.gravel < 0.2 && slope < 0.75 && h > 82 && h < 820
+        !city && m.gravel < 0.2 && slope < 0.75 && h > 82 && h < 820
           ? 0.16 * Math.max(0, hash2D(gi >> 2, gj >> 2, 18) - 0.55) * 2.2
           : 0;
       const roll = hash2D(gi, gj, 12);
@@ -295,7 +300,7 @@ export function buildScatterCell(cx: number, cz: number): ScatterData {
       }
 
       // Broadleaf on low ground, spruce above; two spruce shapes.
-      const leafy = hash2D(gi, gj, 15) < 0.55 * Math.max(0, 1 - (h - 90) / 260);
+      const leafy = hash2D(gi, gj, 15) < (city ? 0.86 : 0.55) * (city ? 1 : Math.max(0, 1 - (h - 90) / 260));
       const species = leafy ? 2 : hash2D(gi, gj, 16) < 0.55 ? 0 : 1;
       // Trees shrink toward the timberline and at forest edges.
       const vigour = 0.55 + 0.45 * Math.min(1, m.forest * 1.3);
@@ -311,7 +316,7 @@ export function buildScatterCell(cx: number, cz: number): ScatterData {
   trees.sort((a, b) => a[4] - b[4]);
 
   const rocks: number[] = [];
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < (city ? 0 : 26); i++) {
     const x = x0 + hash2D(cx * 31 + i, cz * 17, 20) * S;
     const z = z0 + hash2D(cx * 19, cz * 29 + i, 21) * S;
     if (Math.abs(x - 30) < 210 && Math.abs(z - 700) < 440) continue;

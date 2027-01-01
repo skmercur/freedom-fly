@@ -34,8 +34,10 @@ import {
   CLOUD_CELL,
   CLOUD_LIGHT_A_URL,
   CLOUD_LIGHT_B_URL,
-  CLOUD_RANGE,
 } from "@/lib/constants";
+import { quality } from "@/game/systems/quality";
+
+const Q = quality();
 
 /**
  * Cumulus deck from Cycles-rendered volumetric sprites.
@@ -82,7 +84,7 @@ function createCloudMaterial(a: THREE.Texture, b: THREE.Texture) {
   const vLook = varying(look);
   // Thin out sprites the camera is about to enter.
   const nearFade = varying(smoothstep(place.w.mul(0.12), place.w.mul(0.6), dist));
-  const farFade = varying(smoothstep(CLOUD_RANGE, CLOUD_RANGE * 0.72, dist));
+  const farFade = varying(smoothstep(Q.cloudRange, Q.cloudRange * 0.72, dist));
 
   const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   mat.positionNode = centre.add(right.mul(c.x)).add(up.mul(c.y));
@@ -159,7 +161,7 @@ function CloudDeck() {
 
     const populate = (cx: number, cz: number) => {
       total = 0;
-      const R = Math.ceil(CLOUD_RANGE / CLOUD_CELL);
+      const R = Math.ceil(Q.cloudRange / CLOUD_CELL);
       for (let j = cz - R; j <= cz + R; j++) {
         for (let i = cx - R; i <= cx + R; i++) {
           if ((i - cx) ** 2 + (j - cz) ** 2 > R * R) continue;

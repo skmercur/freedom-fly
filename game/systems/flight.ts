@@ -73,7 +73,6 @@ import {
   WING_AREA,
   WING_SPAN,
 } from "@/game/systems/c182";
-import { audio } from "@/lib/audio";
 import {
   physicsReady,
   readBodyState,
@@ -532,7 +531,6 @@ export function extendFlaps(): void {
   const next = Math.min(FLAP_NOTCH_DEG.length - 1, flight.flapNotch + 1);
   if (next !== flight.flapNotch) {
     flight.flapNotch = next;
-    audio().flapMove(true);
   }
 }
 
@@ -541,7 +539,6 @@ export function retractFlaps(): void {
   const next = Math.max(0, flight.flapNotch - 1);
   if (next !== flight.flapNotch) {
     flight.flapNotch = next;
-    audio().flapMove(false);
   }
 }
 
@@ -550,7 +547,6 @@ export function toggleGear(): boolean {
   // Never retract landing gear while rolling on the runway!
   if (flight.grounded && flight.gearDown) return true;
   flight.gearDown = !flight.gearDown;
-  audio().gearMove(flight.gearDown);
   return flight.gearDown;
 }
 

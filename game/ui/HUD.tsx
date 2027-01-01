@@ -21,18 +21,20 @@ function Gauge({
   unit,
   valueRef,
   align = "left",
+  className = "",
 }: {
   label: string;
   unit: string;
   valueRef: React.RefObject<HTMLSpanElement | null>;
   align?: "left" | "right";
+  className?: string;
 }) {
   return (
-    <div className={align === "right" ? "text-right" : "text-left"}>
+    <div className={`${align === "right" ? "text-right" : "text-left"} touch:text-center ${className}`}>
       <div className="text-[10px] uppercase tracking-[0.2em] text-white/85">
         {label}
       </div>
-      <div className="font-mono text-3xl font-bold tabular-nums text-white drop-shadow">
+      <div className="font-mono text-3xl touch:text-xl font-bold tabular-nums text-white drop-shadow">
         <span ref={valueRef}>0</span>
         <span className="ml-1 text-sm font-medium text-white/85">{unit}</span>
       </div>
@@ -158,9 +160,9 @@ export function HUD() {
   }, []);
 
   return (
-    <div className="pointer-events-none absolute inset-0 p-5 [text-shadow:0_1px_3px_rgb(0_0_0/0.75)] sm:p-8">
+    <div className="pointer-events-none absolute inset-0 [text-shadow:0_1px_3px_rgb(0_0_0/0.75)]">
       {/* Top-left: flight time + wind */}
-      <div className="absolute left-6 top-6 text-left">
+      <div className="absolute left-6 top-6 text-left touch:left-4 touch:top-3">
         <div className="text-[10px] uppercase tracking-[0.2em] text-white/85">
           Flight time
         </div>
@@ -193,27 +195,29 @@ export function HUD() {
         </div>
       </div>
 
-      {/* Bottom-left: airspeed + throttle + load factor */}
-      <div className="absolute bottom-6 left-6 flex items-end gap-6">
+      {/* Two groups in the bottom corners; on touch screens one row between the
+          thumbs, without what the throttle and buttons already show. */}
+      <div className="absolute inset-x-6 bottom-6 flex items-end justify-between touch:bottom-2 touch:justify-center touch:gap-5 touch:pr-14 upright:pr-0 upright:bottom-[17rem]">
+      <div className="flex items-end gap-6">
         <Gauge label="Airspeed" unit="kt" valueRef={speedRef} />
-        <Gauge label="Throttle" unit="%" valueRef={thrRef} />
-        <Gauge label="Load" unit="g" valueRef={gRef} />
+        <Gauge label="Throttle" unit="%" valueRef={thrRef} className="touch:hidden" />
+        <Gauge label="Load" unit="g" valueRef={gRef} className="touch:hidden" />
       </div>
 
-      {/* Bottom-right: gear + flaps + altitude */}
-      <div className="absolute bottom-6 right-6 flex items-end gap-6">
-        <Gauge label="Lights" unit="" valueRef={lightsRef} align="right" />
-        <Gauge label="Gear" unit="" valueRef={gearRef} align="right" />
-        <Gauge label="Flaps" unit="°" valueRef={flapsRef} align="right" />
+      <div className="flex items-end gap-6 touch:gap-5">
+        <Gauge label="Lights" unit="" valueRef={lightsRef} align="right" className="touch:hidden" />
+        <Gauge label="Gear" unit="" valueRef={gearRef} align="right" className="touch:hidden" />
+        <Gauge label="Flaps" unit="°" valueRef={flapsRef} align="right" className="touch:hidden" />
         <Gauge label="Climb" unit="fpm" valueRef={vsRef} align="right" />
         <Gauge label="Height" unit="ft" valueRef={altRef} align="right" />
+      </div>
       </div>
 
       {/* Center: stall warning */}
       <div
         ref={stallRef}
         style={{ opacity: 0, transition: "opacity 120ms" }}
-        className="absolute left-1/2 top-24 -translate-x-1/2 rounded-lg border border-red-400/40 bg-red-500/20 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-red-200 backdrop-blur"
+        className="absolute left-1/2 top-24 whitespace-nowrap upright:top-64 -translate-x-1/2 rounded-lg border border-red-400/40 bg-red-500/20 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-red-200 backdrop-blur"
       >
         Stall — lower the nose
       </div>
@@ -222,16 +226,16 @@ export function HUD() {
       <div
         ref={gearWarnRef}
         style={{ opacity: 0, transition: "opacity 120ms" }}
-        className="absolute left-1/2 top-36 -translate-x-1/2 rounded-lg bg-amber-950/70 px-4 py-1.5 text-sm font-bold text-amber-100"
+        className="absolute left-1/2 top-36 whitespace-nowrap upright:top-76 -translate-x-1/2 rounded-lg bg-amber-950/70 px-4 py-1.5 text-sm font-bold text-amber-100"
       >
-        Gear is up. Press U
+        Gear is up<span className="touch:hidden">. Press U</span>
       </div>
 
       {/* Center: airframe overstress warning */}
       <div
         ref={stressRef}
         style={{ opacity: 0, transition: "opacity 120ms" }}
-        className="absolute left-1/2 top-48 -translate-x-1/2 rounded-lg border border-amber-300/40 bg-amber-400/15 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-amber-100 backdrop-blur"
+        className="absolute left-1/2 top-48 whitespace-nowrap upright:top-88 -translate-x-1/2 rounded-lg border border-amber-300/40 bg-amber-400/15 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-amber-100 backdrop-blur"
       >
         Overstress — ease off
       </div>
@@ -240,13 +244,19 @@ export function HUD() {
       <div
         ref={groundRef}
         style={{ opacity: 0, transition: "opacity 200ms" }}
-        className="absolute bottom-28 left-1/2 -translate-x-1/2 rounded-lg bg-black/30 px-4 py-1.5 text-xs uppercase tracking-widest text-white/70 backdrop-blur"
+        className="absolute bottom-28 left-1/2 -translate-x-1/2 rounded-lg bg-black/30 px-4 py-1.5 text-center text-xs uppercase tracking-widest text-white/70 backdrop-blur touch:bottom-16 touch:w-max touch:max-w-64 touch:bg-black/45 touch:text-sm touch:normal-case touch:tracking-normal touch:text-white upright:bottom-[21rem]"
       >
-        Full throttle (4), then pull up at 75 kt. Idle (1) brakes.
+        <span className="touch:hidden">
+          Full throttle (4), then pull up at 75 kt. Idle (1) brakes.
+        </span>
+        <span className="hidden touch:inline">
+          Throttle to the top. At 75 kt, slide the stick up. Throttle down to
+          brake.
+        </span>
       </div>
 
       {/* Top-right: fps + culling/LOD stats + pause hint */}
-      <div className="absolute right-6 top-6 text-right">
+      <div className="absolute right-6 top-6 text-right touch:hidden">
         <div className="font-mono text-xs tabular-nums text-white/85">
           <span ref={fpsRef}>—</span>
           <span className="ml-1 text-white/85">fps</span>

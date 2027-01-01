@@ -32,11 +32,12 @@ import { sampleTerrainHeight } from "@/game/systems/proceduralWorld";
 import { surfaceWind } from "@/game/systems/wind";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { SUN_DIRECTION, SUN_INTENSITY } from "@/lib/constants";
+import { quality } from "@/game/systems/quality";
 
 const SUN = new THREE.Vector3(...SUN_DIRECTION);
 const SKY_RADIUS = 20000;
 /** Ground distance ahead of the camera that the near and far shadow maps centre on. */
-const NEAR_SHADOW_AHEAD = 85;
+const NEAR_SHADOW_AHEAD = quality().shadows.nearAhead;
 const FAR_SHADOW_AHEAD = 430;
 /** Skylight strength: how much light reaches shaded ground. */
 const SKY_FILL = 1.6;

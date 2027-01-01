@@ -3,7 +3,8 @@
 import { motion } from "framer-motion";
 import { useGameStore } from "@/stores/gameStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { Button, FlightOptions, GlassPanel } from "./primitives";
+import { GRAPHICS_LABELS, GRAPHICS_MODES } from "@/lib/options";
+import { Button, Choice, FlightOptions, GlassPanel } from "./primitives";
 
 /** A labelled on/off pill switch. */
 function Toggle({
@@ -46,12 +47,14 @@ export function SettingsPanel() {
     mouseSteering,
     flightAssist,
     towerRadio,
+    graphics,
     volume,
     toggleSound,
     toggleMusic,
     toggleMouseSteering,
     toggleFlightAssist,
     toggleTowerRadio,
+    setGraphics,
     setVolume,
   } = useSettingsStore();
 
@@ -79,11 +82,13 @@ export function SettingsPanel() {
             on={musicEnabled}
             onToggle={toggleMusic}
           />
-          <Toggle
-            label="Mouse Steering"
-            on={mouseSteering}
-            onToggle={toggleMouseSteering}
-          />
+          <div className="touch:hidden">
+            <Toggle
+              label="Mouse Steering"
+              on={mouseSteering}
+              onToggle={toggleMouseSteering}
+            />
+          </div>
           <Toggle
             label="Flight Assist"
             on={flightAssist}
@@ -99,6 +104,20 @@ export function SettingsPanel() {
             onToggle={toggleTowerRadio}
           />
           <FlightOptions />
+          <Choice
+            label="Graphics"
+            options={GRAPHICS_MODES}
+            labels={GRAPHICS_LABELS}
+            value={graphics}
+            onChange={(mode) => {
+              if (mode === graphics) return;
+              setGraphics(mode);
+              window.location.reload();
+            }}
+          />
+          <p className="-mt-1 px-4 text-xs text-white/50">
+            Auto picks what suits this device. A change reloads the game.
+          </p>
 
           <div className="rounded-2xl bg-white/5 px-4 py-3">
             <div className="mb-2 flex items-center justify-between font-medium text-white/85">

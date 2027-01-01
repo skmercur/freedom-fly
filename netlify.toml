@@ -16,3 +16,9 @@
   for = "/audio/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
+
+# The building data of Algiers is requested with its version (?v=…).
+[[headers]]
+  for = "/data/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

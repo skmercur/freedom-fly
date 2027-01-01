@@ -87,6 +87,8 @@ export const metadata: Metadata = {
     },
   },
   manifest: "/site.webmanifest",
+  // Opened from an iPhone home screen it runs full screen, without browser bars.
+  appleWebApp: { capable: true, title: "Freedom Fly", statusBarStyle: "black-translucent" },
   icons: {
     icon: [{ url: "/favicon-96x96.png", sizes: "96x96", type: "image/png" }],
     apple: "/apple-touch-icon.png",
@@ -99,6 +101,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  // Draw under notches and rounded corners; the HUD keeps clear of them.
+  viewportFit: "cover",
   themeColor: "#05060f",
 };
 

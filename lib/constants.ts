@@ -33,9 +33,6 @@ export const TREE_IMPOSTOR_NORMAL_URL = "/textures/tree_impostor_normal.webp";
 export const CLOUD_LIGHT_A_URL = "/textures/cloud_light_a.webp";
 /** RGB = lit from bottom/front/back. */
 export const CLOUD_LIGHT_B_URL = "/textures/cloud_light_b.webp";
-/** Terrain layer strips (6 stacked 1024² tiles: see terrainMaterial.ts). */
-export const TERRAIN_ALBEDO_URL = "/textures/terrain_albedo.webp";
-export const TERRAIN_NORMAL_URL = "/textures/terrain_normal_rough.webp";
 
 // --- Model Scaling & Alignment -------------------------------------------
 /** Longest dimension the aircraft model is scaled to (world units). */
@@ -79,33 +76,142 @@ export const TERRAIN_TILE_SIZE = 320;
 export const TERRAIN_LEVELS = 5;
 /** Grid cells along a tile edge, the same at every level. */
 export const TERRAIN_TILE_SEGS = 64;
-/** A tile splits while the camera is closer than this many tile lengths. */
-export const TERRAIN_SPLIT_FACTOR = 1.5;
 /** Root tiles kept around the camera (radius in root-tile units). */
 export const TERRAIN_ROOT_RADIUS = 3;
-/** Built tiles kept in memory before the least recently used are recycled. */
-export const TERRAIN_CACHE_TILES = 420;
+
+// --- Algiers ------------------------------------------------------------------
+/**
+ * Where 36.765° N, 3.075° E lies in the world. North is -Z, so the city is a
+ * five-minute flight up the valley, and the river runs into its bay.
+ */
+export const ALGIERS_X = -4000;
+export const ALGIERS_Z = -20000;
+/** Flights that start here are released over the bay, facing the old town. */
+export const ALGIERS_START = {
+  x: ALGIERS_X + 3300,
+  z: ALGIERS_Z - 2700,
+  altitude: 330,
+  heading: 1.72,
+  speed: 72,
+} as const;
+/** The city is loaded once the camera is this close to its centre (metres). */
+export const CITY_LOAD_DISTANCE = 17000;
+export const CITY_DATA_URL = "/data/algiers.bin?v=1";
+export const CITY_MODEL_URL = "/models/algiers.glb?v=1";
 
 // --- Forest & rocks -----------------------------------------------------------
 /** Scatter cell edge (metres). */
 export const SCENERY_CELL_SIZE = 320;
 /** Candidate tree spacing inside a cell (metres). */
 export const TREE_SPACING = 9.4;
-/** Trees are drawn as meshes up to these distances, then as impostors. */
-export const TREE_LOD0_DIST = 110;
-export const TREE_LOD1_DIST = 260;
-/** Full-density impostor range; density then thins to zero at the far range. */
-export const TREE_FULL_DIST = 1700;
-export const TREE_FAR_DIST = 3900;
-/** Rock mesh LOD and cut-off distances. */
-export const ROCK_LOD0_DIST = 160;
-export const ROCK_LOD1_DIST = 480;
-export const ROCK_FAR_DIST = 1300;
 
 /** Terrain must rise this far above a sightline to count as an occluder (m). */
 export const OCCLUSION_MARGIN = 45;
 /** Minimum distance before occlusion culling is evaluated. */
 export const OCCLUSION_MIN_DIST = 450;
+
+// --- Graphics profiles -------------------------------------------------------
+interface GraphicsProfile {
+  /** Most device pixels per CSS pixel, and the least as a share of that. */
+  maxDpr: number;
+  minScale: number;
+  antialias: boolean;
+  /** Terrain layer strips: 6 stacked square tiles of this size. */
+  terrainTexture: { size: number; albedo: string; normal: string; anisotropy: number };
+  /** Blend three rock scales and two ground scales instead of one of each. */
+  terrainDetail: boolean;
+  /** A tile splits while the camera is closer than this many tile lengths. */
+  terrainSplit: number;
+  /** Built tiles kept in memory before the least recently used are recycled. */
+  terrainCache: number;
+  /** Threads that build terrain. */
+  maxWorkers: number;
+  /** Trees are meshes up to lod0 and lod1, then impostors: all of them up to
+   *  `full`, thinning out to `far` (metres). */
+  trees: { lod0: number; lod1: number; full: number; far: number; maxImpostors: number };
+  /** Rock mesh LOD and cut-off distances (metres). */
+  rocks: { lod0: number; lod1: number; far: number };
+  /** Clouds fade out completely at this distance (metres). */
+  cloudRange: number;
+  city: {
+    /** Suffix of the texture files, and the facade tile size (pixels). */
+    textures: "" | "_half";
+    facadeSize: number;
+    /** Every wall and roof edge up to `near`, plain boxes up to `mid`, then
+     *  only the large buildings; the ground texture shows the rest (metres). */
+    near: number;
+    mid: number;
+    far: number;
+  };
+  shadows: {
+    aircraftMap: number;
+    nearMap: number;
+    /** Half-width of the near map and how far ahead it is centred (metres). */
+    nearExtent: number;
+    nearAhead: number;
+    farMap: number;
+    /** Frames between redraws of the far map. */
+    farInterval: number;
+  };
+}
+
+/** `light` is for phones and tablets; quality.ts picks one per page load. */
+export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
+  full: {
+    maxDpr: 2,
+    minScale: 1,
+    antialias: true,
+    terrainTexture: {
+      size: 1024,
+      albedo: "/textures/terrain_albedo.webp",
+      normal: "/textures/terrain_normal_rough.webp",
+      anisotropy: 8,
+    },
+    terrainDetail: true,
+    terrainSplit: 1.5,
+    terrainCache: 420,
+    maxWorkers: 5,
+    trees: { lod0: 110, lod1: 260, full: 1700, far: 3900, maxImpostors: 120_000 },
+    rocks: { lod0: 160, lod1: 480, far: 1300 },
+    cloudRange: 12500,
+    city: { textures: "", facadeSize: 512, near: 1250, mid: 5000, far: 13000 },
+    shadows: {
+      aircraftMap: 1024,
+      nearMap: 2048,
+      nearExtent: 140,
+      nearAhead: 85,
+      farMap: 2048,
+      farInterval: 5,
+    },
+  },
+  light: {
+    maxDpr: 1.5,
+    minScale: 0.5,
+    antialias: false,
+    terrainTexture: {
+      size: 512,
+      albedo: "/textures/terrain_albedo_512.webp",
+      normal: "/textures/terrain_normal_rough_512.webp",
+      anisotropy: 2,
+    },
+    terrainDetail: false,
+    terrainSplit: 1.15,
+    terrainCache: 260,
+    maxWorkers: 2,
+    trees: { lod0: 40, lod1: 130, full: 900, far: 2400, maxImpostors: 36_000 },
+    rocks: { lod0: 60, lod1: 240, far: 700 },
+    cloudRange: 9500,
+    city: { textures: "_half", facadeSize: 256, near: 650, mid: 2400, far: 7000 },
+    shadows: {
+      aircraftMap: 512,
+      nearMap: 1024,
+      nearExtent: 90,
+      nearAhead: 55,
+      farMap: 1024,
+      farInterval: 10,
+    },
+  },
+};
 
 // --- Propeller -----------------------------------------------------------
 /** Prop rpm at idle throttle. */
@@ -114,6 +220,8 @@ export const PROP_RPM_IDLE = 650;
 export const PROP_RPM_MAX = 2700;
 /** How quickly the engine spools toward its target rpm (per second). */
 export const PROP_RPM_SPOOL = 1.4;
+/** Airspeed at which the wind is at full loudness (m/s). */
+export const WIND_NOISE_SPEED = 95;
 /** Exposure of the imaginary camera that smears the blades (seconds). */
 export const PROP_SHUTTER = 1 / 120;
 /**
@@ -289,8 +397,6 @@ export const WRECK_CAMERA_LIFT = 21;
 export const CLOUD_BASE = 1500;
 /** Spacing of candidate cloud positions (metres). */
 export const CLOUD_CELL = 720;
-/** Clouds fade out completely at this distance (metres). */
-export const CLOUD_RANGE = 12500;
 
 // --- Chase camera --------------------------------------------------------
 export const CAMERA_DISTANCE = 17;

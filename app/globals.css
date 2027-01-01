@@ -23,8 +23,22 @@ body {
   overscroll-behavior: none;
 }
 
+/* Overlay area clear of notches, rounded corners and home bars. */
+@utility safe-area {
+  position: absolute;
+  inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+/* Flying with thumbs: a touch device held upright, or on its side. */
+@custom-variant touch (@media (pointer: coarse));
+@custom-variant upright (@media (pointer: coarse) and (orientation: portrait));
+/* A phone on its side has little height for the front page. */
+@custom-variant short (@media (max-height: 440px));
+
 /* Prevent accidental text selection while dragging the ship / joystick. */
 .select-none,
 canvas {
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }

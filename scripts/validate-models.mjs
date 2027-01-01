@@ -57,6 +57,16 @@ const REQUIRED_MODELS = [
     requireWebP: false,
   },
   {
+    file: "algiers.glb",
+    maxKB: 600,
+    requiredNodes: [
+      "SM_Algiers_Maqam", "SM_Algiers_Mosque", "SM_Algiers_Basilica", "SM_Algiers_Poste",
+      "SM_Algiers_Ketchaoua", "SM_Algiers_Aurassi", "SM_Ship_Container", "SM_Ship_Ferry",
+      "SM_Port_Crane", "SM_Palm",
+    ],
+    requireWebP: false,
+  },
+  {
     file: "airfield.glb",
     maxKB: 200,
     requiredNodes: ["SM_Airfield_LOD0", "SM_Airfield_LOD1", "SM_Airfield_LOD2"],
@@ -84,6 +94,14 @@ const REQUIRED_MODELS = [
 
 /** [file, budget in KB] */
 const REQUIRED_TEXTURES = [
+  ["terrain_albedo_512.webp", 350],
+  ["terrain_normal_rough_512.webp", 600],
+  ["algiers_albedo.webp", 1500],
+  ["algiers_albedo_half.webp", 500],
+  ["algiers_mask.webp", 1800],
+  ["algiers_mask_half.webp", 700],
+  ["algiers_facades.webp", 600],
+  ["algiers_facades_half.webp", 150],
   ["terrain_albedo.webp", 1000],
   ["terrain_normal_rough.webp", 1800],
   ["foliage_albedo.webp", 300],

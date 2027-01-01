@@ -9,6 +9,7 @@ import { useKeyboard } from "@/game/hooks/useKeyboard";
 import { GameUI } from "@/game/ui/GameUI";
 import { terrainReady } from "@/game/systems/terrain";
 import { audio } from "@/lib/audio";
+import { isTouchDevice, keepAwake, leaveFullScreen } from "@/lib/phone";
 
 /**
  * The WebGL canvas is loaded with `ssr: false` so Three.js never touches the
@@ -57,22 +58,47 @@ export function GameShell() {
     return () => clearInterval(id);
   }, [phase, active, progress, total, toMenu]);
 
-  // AudioContext can only start after a user gesture — unlock on first input.
+  // AudioContext can only start after a user gesture. Touch browsers accept the
+  // end of a tap, not its start, and may stop the sound again after a call or an
+  // app switch, so every gesture checks.
   useEffect(() => {
     const unlock = () => {
       const a = audio();
+      if (a.running) return;
       a.ensure();
       if (useSettingsStore.getState().musicEnabled) a.startMusic();
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
     };
-    window.addEventListener("pointerdown", unlock);
-    window.addEventListener("keydown", unlock);
+    const gestures = ["pointerdown", "pointerup", "keydown"] as const;
+    for (const g of gestures) window.addEventListener(g, unlock);
     return () => {
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
+      for (const g of gestures) window.removeEventListener(g, unlock);
     };
   }, []);
+
+  // Another tab or app, or a locked phone: hold the flight and go quiet.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        useGameStore.getState().pause();
+        audio().suspend();
+      } else {
+        audio().wake();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  // A thumb resting on the stick does not count as activity for the screen timer.
+  const inFlight = phase === "flying" || phase === "crashed";
+  useEffect(() => {
+    if (inFlight && isTouchDevice()) return keepAwake();
+  }, [inFlight]);
+  useEffect(() => {
+    if (phase !== "menu") return;
+    leaveFullScreen();
+    audio().prepare();
+  }, [phase]);
 
   // Mirror settings into the audio engine.
   useEffect(() => {
@@ -87,7 +113,7 @@ export function GameShell() {
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 touch-none overflow-hidden bg-[#05060f]"
+      className="fixed inset-0 touch-none overflow-hidden select-none bg-[#05060f]"
     >
       <GameCanvas />
       <GameUI />

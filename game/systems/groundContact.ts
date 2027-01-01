@@ -3,7 +3,8 @@ import { flight, syncRenderPose } from "@/game/systems/flight";
 import { groundHeightAt } from "@/game/systems/terrain";
 import { hitsTree } from "@/game/systems/obstacles";
 import { setBodyLinvel, setBodyTranslation } from "@/game/systems/physics";
-import { RIVER_WATER_Y } from "@/game/systems/proceduralWorld";
+import { nearAlgiers } from "@/game/systems/algiers";
+import { RIVER_WATER_Y, sampleTerrainHeight } from "@/game/systems/proceduralWorld";
 import type { CrashReason } from "@/types/game";
 import {
   BRAKE_DECEL,
@@ -30,6 +31,11 @@ const TREE_CHECK_ALTITUDE = 30;
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3();
+
+/** Hitting something far above the bare ground means hitting a building. */
+function struck(ground: number, x: number, z: number): CrashReason {
+  return nearAlgiers(z) && ground - sampleTerrainHeight(x, z) > 2.5 ? "building" : "terrain";
+}
 
 /**
  * Resolve contact with terrain, runway, water and trees: land, roll, brake or
@@ -78,7 +84,7 @@ export function resolveGroundContact(dt: number): ContactEvent {
       _up.y < LANDING_MIN_UP ||
       spread > LANDING_MAX_SLOPE
     ) {
-      return "terrain";
+      return struck(ground, p.x, p.z);
     }
     if (flight.gear < 0.95) return "gear";
     flight.grounded = true;

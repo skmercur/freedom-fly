@@ -28,22 +28,16 @@ import { WorldWorkerPool } from "@/game/systems/worldWorkers";
 import {
   FOLIAGE_ALBEDO_URL,
   FOLIAGE_NORMAL_URL,
-  ROCK_FAR_DIST,
-  ROCK_LOD0_DIST,
-  ROCK_LOD1_DIST,
   ROCKS_MODEL_URL,
   SCENERY_CELL_SIZE,
   SUN_DIRECTION,
-  TERRAIN_ALBEDO_URL,
-  TERRAIN_NORMAL_URL,
-  TREE_FAR_DIST,
-  TREE_FULL_DIST,
   TREE_IMPOSTOR_ALBEDO_URL,
   TREE_IMPOSTOR_NORMAL_URL,
-  TREE_LOD0_DIST,
-  TREE_LOD1_DIST,
   TREES_MODEL_URL,
 } from "@/lib/constants";
+import { quality } from "@/game/systems/quality";
+
+const Q = quality();
 
 /**
  * Forest and boulders.
@@ -54,11 +48,11 @@ import {
  * tree, to swap in LOD0/LOD1 meshes. Frustum and terrain-occlusion culling work
  * per cell; the instance buffers are allocated once.
  */
-const MAX_IMPOSTORS = 120_000;
+const MAX_IMPOSTORS = Q.trees.maxImpostors;
 const MAX_NEAR = 2500;
 const SPECIES = ["SpruceA", "SpruceB", "Broad"] as const;
 const ROCK_VARIANTS = ["A", "B", "C"] as const;
-const CELL_RADIUS = Math.ceil(TREE_FAR_DIST / SCENERY_CELL_SIZE);
+const CELL_RADIUS = Math.ceil(Q.trees.far / SCENERY_CELL_SIZE);
 /** Share of a cell's trees still drawn at the far limit. */
 const FAR_DENSITY = 0.4;
 
@@ -149,8 +143,8 @@ function ForestField() {
     FOLIAGE_NORMAL_URL,
   ]);
   const [albedoImg, normalImg] = useLoader(THREE.ImageLoader, [
-    TERRAIN_ALBEDO_URL,
-    TERRAIN_NORMAL_URL,
+    Q.terrainTexture.albedo,
+    Q.terrainTexture.normal,
   ]);
   const holder = useRef<THREE.Group>(null);
 
@@ -299,7 +293,7 @@ function ForestField() {
       });
     };
 
-    const nearReach = TREE_LOD1_DIST;
+    const nearReach = Q.trees.lod1;
     const S = SCENERY_CELL_SIZE;
 
     const unsub = registerFrameTask(FrameStage.WORLD, (state) => {
@@ -324,7 +318,7 @@ function ForestField() {
         const dz = Math.max(z0 - cam.z, 0, cam.z - z0 - S);
         const dy = Math.max(data.minY - cam.y, 0, cam.y - data.maxY - 25);
         const d = Math.hypot(dx, dy, dz);
-        if (d > TREE_FAR_DIST) return;
+        if (d > Q.trees.far) return;
         if (
           !worldCuller.testBox(
             cell,
@@ -345,10 +339,10 @@ function ForestField() {
         if (d > nearReach) {
           const total = trees.length / TREE_STRIDE;
           const thin =
-            d < TREE_FULL_DIST
+            d < Q.trees.full
               ? 1
               : 1 -
-                ((d - TREE_FULL_DIST) / (TREE_FAR_DIST - TREE_FULL_DIST)) *
+                ((d - Q.trees.full) / (Q.trees.far - Q.trees.full)) *
                   (1 - FAR_DENSITY);
           const n = Math.min(Math.ceil(total * thin), MAX_IMPOSTORS - imp);
           if (n > 0) {
@@ -362,7 +356,7 @@ function ForestField() {
             const z = trees[i + 2];
             const code = trees[i + 3];
             const td = Math.hypot(x - cam.x, y + 8 - cam.y, z - cam.z);
-            if (td > TREE_LOD1_DIST) {
+            if (td > Q.trees.lod1) {
               if (imp < MAX_IMPOSTORS) {
                 impArray.set(trees.subarray(i, i + TREE_STRIDE), imp * TREE_STRIDE);
                 imp++;
@@ -373,7 +367,7 @@ function ForestField() {
             const species = Math.floor(code / 1000);
             const rest = code - species * 1000;
             const seed = Math.floor(Math.abs(x * 7.13 + z * 3.71));
-            const lod = td < TREE_LOD0_DIST ? 0 : 1;
+            const lod = td < Q.trees.lod0 ? 0 : 1;
             push(
               treeBatches[species][lod],
               x,
@@ -389,7 +383,7 @@ function ForestField() {
           }
         }
 
-        if (d < ROCK_FAR_DIST) {
+        if (d < Q.rocks.far) {
           const rocks = data.rocks;
           for (let i = 0; i < rocks.length; i += ROCK_STRIDE) {
             const x = rocks[i];
@@ -398,9 +392,9 @@ function ForestField() {
             const scale = rocks[i + 3];
             // Pebble-sized rocks drop out long before boulders do.
             const rd = Math.hypot(x - cam.x, y - cam.y, z - cam.z) / Math.sqrt(scale);
-            if (rd > ROCK_LOD1_DIST) continue;
+            if (rd > Q.rocks.lod1) continue;
             push(
-              rockBatches[rocks[i + 5]][rd < ROCK_LOD0_DIST ? 0 : 1],
+              rockBatches[rocks[i + 5]][rd < Q.rocks.lod0 ? 0 : 1],
               x,
               y,
               z,

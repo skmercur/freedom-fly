@@ -4,14 +4,11 @@ import { Suspense, useEffect, useRef } from "react";
 import { useLoader, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import {
-  TERRAIN_ALBEDO_URL,
-  TERRAIN_CACHE_TILES,
   TERRAIN_LEVELS,
-  TERRAIN_NORMAL_URL,
   TERRAIN_ROOT_RADIUS,
-  TERRAIN_SPLIT_FACTOR,
   TERRAIN_TILE_SIZE,
 } from "@/lib/constants";
+import { quality } from "@/game/systems/quality";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ObjectPool } from "@/game/systems/pool";
 import {
@@ -21,6 +18,7 @@ import {
 } from "@/game/systems/culling";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { setTerrainReady } from "@/game/systems/terrain";
+import { RIVER_WATER_Y } from "@/game/systems/proceduralWorld";
 import {
   buildTileIndices,
   TILE_VERTEX_COUNT,
@@ -31,6 +29,8 @@ import {
   createTerrainMaterial,
   stripToArrayTexture,
 } from "@/game/entities/terrainMaterial";
+
+const Q = quality();
 
 /**
  * Endless quadtree terrain.
@@ -58,6 +58,8 @@ const ROOT_SIZE = TERRAIN_TILE_SIZE * 2 ** (TERRAIN_LEVELS - 1);
 const READY_RADIUS = 450;
 /** Re-run LOD selection after the camera has moved this far (metres). */
 const SELECT_STEP = 20;
+/** A camera move this long in one frame is a jump to another place (metres). */
+const JUMP = 6000;
 /** GPU uploads per frame, to spread arrival bursts. */
 const UPLOADS_PER_FRAME = 3;
 
@@ -82,8 +84,8 @@ function fill(geo: THREE.BufferGeometry, name: string, data: ArrayLike<number>) 
 
 function TerrainField() {
   const [albedoImg, normalImg] = useLoader(THREE.ImageLoader, [
-    TERRAIN_ALBEDO_URL,
-    TERRAIN_NORMAL_URL,
+    Q.terrainTexture.albedo,
+    Q.terrainTexture.normal,
   ]);
   const holder = useRef<THREE.Group>(null);
   const camera = useThree((s) => s.camera);
@@ -92,8 +94,8 @@ function TerrainField() {
     const root = holder.current;
     if (!root) return;
 
-    const albedo = stripToArrayTexture(albedoImg, true, 8);
-    const normal = stripToArrayTexture(normalImg, false, 4);
+    const albedo = stripToArrayTexture(albedoImg, true, Q.terrainTexture.anisotropy);
+    const normal = stripToArrayTexture(normalImg, false, Q.terrainTexture.anisotropy / 2);
     const material = createTerrainMaterial(albedo, normal);
     const index = new THREE.BufferAttribute(buildTileIndices(), 1);
     const workers = new WorldWorkerPool(worldWorkerCount());
@@ -172,16 +174,32 @@ function TerrainField() {
       return tile;
     };
 
+    /**
+     * Ask for everything the near ground needs at once. Waiting for a parent
+     * before asking for its children would cost a round trip per level.
+     */
+    const prefetch = (level: number, ix: number, iz: number) => {
+      const size = TERRAIN_TILE_SIZE * 2 ** level;
+      if (level === 0 || distanceTo(ix * size, iz * size, size) > READY_RADIUS) return;
+      for (let k = 0; k < 4; k++) {
+        const kx = ix * 2 + (k & 1);
+        const kz = iz * 2 + (k >> 1);
+        touch(level - 1, kx, kz);
+        prefetch(level - 1, kx, kz);
+      }
+    };
+
     const select = (level: number, ix: number, iz: number, out: Tile[]) => {
       const tile = touch(level, ix, iz);
       if (!tile.mesh) {
         missing++;
+        if (!ready) prefetch(level, ix, iz);
         return;
       }
       const split =
         level > 0 &&
         distanceTo(tile.x0, tile.z0, tile.size, tile) <
-          tile.size * TERRAIN_SPLIT_FACTOR;
+          tile.size * Q.terrainSplit;
       if (split) {
         const kids = [
           touch(level - 1, ix * 2, iz * 2),
@@ -203,6 +221,11 @@ function TerrainField() {
     };
 
     const reselect = () => {
+      // A flight that starts far away has to wait for new ground.
+      if (ready && last.distanceTo(camera.position) > JUMP) {
+        ready = false;
+        setTerrainReady(false);
+      }
       epoch++;
       missing = 0;
       const next: Tile[] = [];
@@ -218,11 +241,11 @@ function TerrainField() {
       drawn = next;
       last.copy(camera.position);
 
-      if (tiles.size > TERRAIN_CACHE_TILES) {
+      if (tiles.size > Q.terrainCache) {
         const stale = [...tiles.values()]
           .filter((t) => t.mesh && t.lastUsed < epoch)
           .sort((a, b) => a.lastUsed - b.lastUsed);
-        for (const t of stale.slice(0, tiles.size - TERRAIN_CACHE_TILES)) {
+        for (const t of stale.slice(0, tiles.size - Q.terrainCache)) {
           meshes.release(t.mesh!);
           t.mesh = null;
           tiles.delete(t.key);
@@ -270,7 +293,8 @@ function TerrainField() {
         reselect();
       }
       for (const t of drawn) {
-        const visible = worldCuller.testBox(
+        // Water hides the sea bed.
+        const visible = t.maxY > RIVER_WATER_Y - 15 && worldCuller.testBox(
           t,
           t.x0,
           t.minY,

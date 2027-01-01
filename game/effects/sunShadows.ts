@@ -14,6 +14,7 @@ import {
   uniform,
 } from "three/tsl";
 import { SUN_DIRECTION } from "@/lib/constants";
+import { quality } from "@/game/systems/quality";
 
 /**
  * Sun shadows in three maps, each with its own casters:
@@ -46,13 +47,12 @@ interface CascadeSpec {
   radius: number;
 }
 
+const S = quality().shadows;
 const SPECS: Record<"aircraft" | "near" | "far", CascadeSpec> = {
-  aircraft: { layer: ShadowLayer.AIRCRAFT, extent: 8, mapSize: 1024, bias: -0.00004, normalBias: 0.025, radius: 2 },
-  near: { layer: ShadowLayer.NEAR, extent: 140, mapSize: 2048, bias: -0.0002, normalBias: 0.2, radius: 1.8 },
-  far: { layer: ShadowLayer.FAR, extent: 720, mapSize: 2048, bias: -0.0006, normalBias: 1, radius: 1.4 },
+  aircraft: { layer: ShadowLayer.AIRCRAFT, extent: 8, mapSize: S.aircraftMap, bias: -0.00004, normalBias: 0.025, radius: 2 },
+  near: { layer: ShadowLayer.NEAR, extent: S.nearExtent, mapSize: S.nearMap, bias: -0.0002, normalBias: 0.2, radius: 1.8 },
+  far: { layer: ShadowLayer.FAR, extent: 720, mapSize: S.farMap, bias: -0.0006, normalBias: 1, radius: 1.4 },
 };
-/** Frames between redraws of the far map. */
-const FAR_INTERVAL = 5;
 const LIGHT_DISTANCE = 600;
 const LIGHT_FAR = 2200;
 
@@ -156,7 +156,7 @@ export class SunShadowNode extends ShadowBaseNode {
     // The sun is half a degree wide: shadows blur with distance to the ground.
     this.aircraft.light.shadow.radius = SPECS.aircraft.radius + Math.min(8, altitude * 0.06);
     this.near.aim(near.x, near.y, near.z);
-    if (this.frame++ % FAR_INTERVAL === 0) {
+    if (this.frame++ % S.farInterval === 0) {
       this.far.aim(far.x, far.y, far.z);
       this.far.light.shadow.needsUpdate = true;
     }

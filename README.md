@@ -17,6 +17,8 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 
 - **Real-time 6-DoF flight physics** — the aircraft is a [Rapier](https://github.com/dimforge/rapier) rigid body (WASM) flown with the Cessna 182 lift, drag, flap, stall, control and propeller tables from [JSBSim](https://github.com/JSBSim-Team/jsbsim), plus ground effect, adverse yaw, engine torque and gyroscopic inertia. Engine power is raised to about 470 hp so it can climb these mountains.
 - **Endless procedural world** — mountains, a river valley, forests and clouds are generated around you in web workers, with no edge to reach.
+- **Algiers** — the real city on its real relief: coastline, port, streets and about 100,000 buildings from OpenStreetMap, with the Maqam Echahid, the Djamaa el Djazaïr, Notre-Dame d'Afrique, the Grande Poste, Ketchaoua and the El Aurassi modelled by hand. Start above the bay, or follow the river north from the airfield.
+- **Phones and tablets** — detected automatically: touch controls, lighter graphics, a resolution that adapts to the device. Settings can force either profile.
 - **Runway or air start** — take off from the home airfield, or begin above the river. The HUD points back to the airfield from anywhere.
 - **Flight assist** — on by default: levels the wings when you let go and prevents stalls and overloads. Switch it off in Settings for loops and rolls.
 - **Land anywhere flat enough** — gear down, gently, wings level. Hard or steep contact, trees, the river and a belly landing each end the flight.
@@ -27,7 +29,7 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 - **Multi-input controls** — keyboard, gamepad, and touch (on-screen stick + throttle rail) all blended into a single shared input bus.
 - **Responsive UI** — animated menus, live flight instruments (airspeed, altitude, throttle, flight time), stall warning and ground-roll hint.
 - **Control tower** — a spoken controller clears you for take-off, steers you back to the runway when you press T, clears the landing, and warns about rising ground, a forgotten gear or a bad approach. Real wind, headings and distances, with captions. Voice recorded with ElevenLabs.
-- **Audio** — procedural engine, wind, touchdown and crash sounds synthesized via the Web Audio API (no asset downloads apart from the tower voice).
+- **Audio** — an engine modelled from its firing order, exhaust and propeller, wind, touchdown and crash sounds synthesized via the Web Audio API (no asset downloads apart from the tower voice).
 - **Configurable** — every physics, camera, and cloud constant lives in [`lib/constants.ts`](lib/constants.ts) and is a one-line tweak.
 
 ## Getting Started

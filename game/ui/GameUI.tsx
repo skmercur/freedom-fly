@@ -19,13 +19,17 @@ const CRASH_TEXT = {
     title: "Hit the trees",
     detail: "Leave more height over the forest.",
   },
+  building: {
+    title: "Hit a building",
+    detail: "Stay above the rooftops and the minarets.",
+  },
   water: {
-    title: "Ditched in the river",
+    title: "Ditched in the water",
     detail: "The aircraft is not a seaplane.",
   },
   gear: {
     title: "Gear-up landing",
-    detail: "Press U to lower the gear before landing.",
+    detail: "Lower the gear before landing.",
   },
   overstress: {
     title: "Airframe failure",
@@ -41,7 +45,7 @@ function CrashOverlay() {
   return (
     <motion.div
       key="crashed"
-      className="pointer-events-none absolute inset-0 flex items-end justify-center px-4 pb-5 sm:pb-8"
+      className="pointer-events-none absolute inset-0 flex items-end justify-center px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-8"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1, transition: { delay: 1.1, duration: 0.35 } }}
       exit={{ opacity: 0, transition: { duration: 0.15 } }}
@@ -88,7 +92,7 @@ function PauseOverlay() {
             Quit to menu
           </Button>
         </div>
-        <p className="mt-5 text-[11px] text-white/35">Esc also resumes</p>
+        <p className="mt-5 text-[11px] text-white/35 touch:hidden">Esc also resumes</p>
       </GlassPanel>
     </motion.div>
   );
@@ -101,15 +105,27 @@ function PauseOverlay() {
  */
 export function GameUI() {
   const phase = useGameStore((s) => s.phase);
+  const arriving = useGameStore((s) => s.arriving);
   const { progress } = useProgress();
   // The instruments go dark with the aircraft, leaving the wreck in clear view.
   const inFlight = phase === "flying" || phase === "paused";
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden font-sans text-white">
-      {inFlight && <HUD />}
-      {(inFlight || phase === "crashed") && <Radio />}
-      {phase === "flying" && <TouchControls />}
+      <div className="safe-area">
+        {inFlight && <HUD />}
+        {(inFlight || phase === "crashed") && <Radio />}
+        {phase === "flying" && <TouchControls />}
+      </div>
+
+      {phase === "flying" && arriving && (
+        <div
+          role="status"
+          className="absolute inset-0 flex items-center justify-center bg-chart text-2xl font-semibold text-chart-ink"
+        >
+          Loading the landscape…
+        </div>
+      )}
 
       {/* `initial={false}`: the static HTML must show the page, not opacity 0. */}
       <AnimatePresence mode="wait" initial={false}>

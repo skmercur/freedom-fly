@@ -26,12 +26,17 @@ import {
 } from "three/tsl";
 import { cloudShadow } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
-import { TERRAIN_SPLIT_FACTOR, TREE_FAR_DIST, TREE_FULL_DIST } from "@/lib/constants";
+import { quality } from "@/game/systems/quality";
+import { groundRect } from "@/game/systems/algiers";
+import { cityAlbedo, cityMask, cityShown } from "@/game/entities/cityGround";
+import { ALGIERS_X, ALGIERS_Z } from "@/lib/constants";
+
+const Q = quality();
 
 /** Layer order inside the stacked terrain texture strips. */
 const LAYER = { grass: 0, forest: 1, rock: 2, gravel: 3, dry: 4, snow: 5 } as const;
 const LAYERS = 6;
-const TILE = 1024;
+const TILE = Q.terrainTexture.size;
 
 /** Mean linear colour of each source photo, divided out so layers can be graded. */
 const MEAN: Record<keyof typeof LAYER, [number, number, number]> = {
@@ -64,18 +69,20 @@ export function stripToArrayTexture(
   image: CanvasImageSource,
   srgb: boolean,
   anisotropy: number,
+  tile: number = TILE,
+  layers: number = LAYERS,
 ): THREE.DataArrayTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = TILE;
-  canvas.height = TILE * LAYERS;
+  canvas.width = tile;
+  canvas.height = tile * layers;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(image, 0, 0);
-  const pixels = ctx.getImageData(0, 0, TILE, TILE * LAYERS).data;
+  const pixels = ctx.getImageData(0, 0, tile, tile * layers).data;
   const tex = new THREE.DataArrayTexture(
     new Uint8Array(pixels.buffer),
-    TILE,
-    TILE,
-    LAYERS,
+    tile,
+    tile,
+    layers,
   );
   tex.format = THREE.RGBAFormat;
   tex.type = THREE.UnsignedByteType;
@@ -108,7 +115,7 @@ export function createTerrainMaterial(
 
   // This tile's parent takes over at SPLIT * parentSize; finish morphing there.
   const world0 = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz;
-  const range = morph.w.mul(2 * TERRAIN_SPLIT_FACTOR);
+  const range = morph.w.mul(2 * Q.terrainSplit);
   const t = clamp(
     world0.distance(cameraPosition).div(range).sub(0.72).div(0.25),
     0,
@@ -140,6 +147,13 @@ export function createTerrainMaterial(
     return vec3(s.rg.mul(2).sub(1), s.b);
   };
 
+  // Algiers: satellite colours and the street map, faded out at the edges.
+  const cityUv = wp.xz
+    .sub(vec2(ALGIERS_X + groundRect.x, ALGIERS_Z + groundRect.z))
+    .div(vec2(groundRect.w, groundRect.h));
+  const cityEdge = cityUv.min(cityUv.oneMinus()).mul(vec2(groundRect.w, groundRect.h));
+  const cityT = smoothstep(0, 420, cityEdge.x.min(cityEdge.y)).mul(cityShown);
+
   const surface = Fn(() => {
     const N = normalize(vNormal).toVar();
     const xz = wp.xz;
@@ -151,13 +165,15 @@ export function createTerrainMaterial(
     // --- Ground layers, projected from above -----------------------------
     const gUv = xz.div(46);
     const grassA = albedo("grass", gUv);
-    const grassB = albedo("grass", xz.yx.div(173).add(0.37));
-    const grass = mix(grassB, grassA, near.mul(0.5).add(0.25)).toVar();
-    const dry = mix(
-      albedo("dry", xz.yx.div(97).add(0.61)),
-      albedo("dry", xz.div(17)),
-      near.mul(0.6).add(0.15),
-    );
+    const grass = (
+      Q.terrainDetail
+        ? mix(albedo("grass", xz.yx.div(173).add(0.37)), grassA, near.mul(0.5).add(0.25))
+        : grassA
+    ).toVar();
+    const dryA = albedo("dry", xz.div(17));
+    const dry = Q.terrainDetail
+      ? mix(albedo("dry", xz.yx.div(97).add(0.61)), dryA, near.mul(0.6).add(0.15))
+      : dryA;
     const dryT = smoothstep(
       0.3,
       0.75,
@@ -177,7 +193,7 @@ export function createTerrainMaterial(
       vec3(0.05, 0.072, 0.024),
       canopyBump.mul(meso.g.mul(0.5).add(0.6)),
     );
-    const farT = smoothstep(TREE_FULL_DIST, TREE_FAR_DIST, dist);
+    const farT = smoothstep(Q.trees.full, Q.trees.far, dist);
     const forest = mix(understory, canopy, farT.mul(0.9).add(0.1));
     const forestT = smoothstep(
       0.25,
@@ -186,10 +202,9 @@ export function createTerrainMaterial(
     ).toVar();
 
     const gravelD = detail("gravel", xz.div(5.5));
-    const gravel = mix(
-      albedo("gravel", xz.div(37)),
-      albedo("gravel", xz.div(5.5)),
-      near,
+    const gravelA = albedo("gravel", xz.div(5.5));
+    const gravel = (
+      Q.terrainDetail ? mix(albedo("gravel", xz.div(37)), gravelA, near) : gravelA
     ).mul(meso.r.mul(0.35).add(0.82));
     const gravelT = smoothstep(
       0.35,
@@ -219,22 +234,25 @@ export function createTerrainMaterial(
       albedo("rock", uvX.div(s))
         .mul(side.x)
         .add(albedo("rock", uvZ.div(s)).mul(side.y));
-    const rock = rockAt(150)
-      .mul(rockAt(680).div(0.255))
-      .mul(mix(vec3(1), rockAt(23).div(0.255), near.mul(0.7).add(0.3)))
-      .toVar();
+    const rock = (
+      Q.terrainDetail
+        ? rockAt(150)
+            .mul(rockAt(680).div(0.255))
+            .mul(mix(vec3(1), rockAt(23).div(0.255), near.mul(0.7).add(0.3)))
+        : rockAt(150)
+    ).toVar();
     // Sediment bands and mineral staining.
     const strata = noise.sample(
       vec2(wp.y.div(260).add(macro.r.mul(0.5)), macro.g.mul(0.3)),
     ).r;
     rock.mulAssign(mix(vec3(0.72, 0.7, 0.7), vec3(1.22, 1.14, 1.02), strata));
-    const rx = detail("rock", uvX.div(23));
-    const rz = detail("rock", uvZ.div(23));
     const bx = detail("rock", uvX.div(150));
     const bz = detail("rock", uvZ.div(150));
     // Crag-scale relief keeps far faces broken up where the mesh is coarse.
-    const cx = detail("rock", uvX.div(680));
-    const cz = detail("rock", uvZ.div(680));
+    const rx = Q.terrainDetail ? detail("rock", uvX.div(23)) : bx;
+    const rz = Q.terrainDetail ? detail("rock", uvZ.div(23)) : bz;
+    const cx = Q.terrainDetail ? detail("rock", uvX.div(680)) : bx;
+    const cz = Q.terrainDetail ? detail("rock", uvZ.div(680)) : bz;
     const sx = rx.xy.mul(0.6).add(bx.xy).add(cx.xy.mul(1.1));
     const sz = rz.xy.mul(0.6).add(bz.xy).add(cz.xy.mul(1.1));
     const rockN = normalize(
@@ -258,6 +276,32 @@ export function createTerrainMaterial(
     nrm.assign(normalize(mix(nrm, N, snowT.mul(0.75))));
     det.z.assign(mix(det.z, 0.55, snowT));
 
+    // --- Algiers -------------------------------------------------------------
+    const photo = cityAlbedo.sample(cityUv).rgb.mul(0.58);
+    const street = cityMask.sample(cityUv);
+    const planted = smoothstep(0.004, 0.03, photo.g.sub(photo.r.mul(0.98)));
+    const grit = gravelA.g.div(0.325).mul(0.55).add(0.45);
+    const leaf = grassA.g.div(0.122);
+    const ground = photo.mul(mix(float(1), mix(grit, leaf, planted), near.mul(0.85).add(0.1))).toVar();
+    // Where the picture shows water, the ground is a quay or a rocky shore.
+    const wet = smoothstep(0, 0.012, photo.b.sub(photo.r)).mul(smoothstep(88, 80, wp.y));
+    ground.assign(mix(ground, vec3(0.2, 0.19, 0.17).mul(grit).mul(meso.r.mul(0.6).add(0.7)), wet));
+    // Dark ground is scrub: the picture is too coarse to show its green.
+    const scrub = smoothstep(0.075, 0.03, photo.g).mul(wet.oneMinus()).mul(0.7);
+    ground.assign(mix(ground, grass.mul(0.72), scrub));
+    ground.assign(mix(ground, forest.mul(1.3), forestT.mul(0.85)));
+    const edge = street.r.mul(255).sub(128).div(7.9).toVar();
+    const crisp = smoothstep(2600, 900, dist);
+    const kerb = smoothstep(-2.5, -2.1, edge).mul(crisp);
+    const lane = smoothstep(-0.55, 0.45, edge).mul(crisp);
+    ground.assign(mix(ground, vec3(0.36, 0.345, 0.32).mul(grit), kerb.mul(0.75)));
+    ground.assign(mix(ground, vec3(0.088, 0.088, 0.092).mul(micro.g.mul(0.5).add(0.75)), lane));
+    ground.mulAssign(street.g.mul(0.75).add(0.25));
+    const built = cityT.mul(rockT.mul(0.6).oneMinus()).toVar();
+    col.assign(mix(col, ground, built));
+    nrm.assign(normalize(mix(nrm, N, built.mul(0.75))));
+    det.z.assign(mix(det.z, 0.88, built));
+
     return Surface(col, nrm, det.z);
   });
 
@@ -270,7 +314,11 @@ export function createTerrainMaterial(
   material.roughnessNode = clamp(s.get("rough"), 0.45, 1);
   material.aoNode = bake.x;
   material.receivedShadowNode = Fn(([shadow]: [Node<"float">]) =>
-    shadow.mul(bake.y).mul(cloudShadow(wp.xz)),
+    shadow
+      .mul(bake.y)
+      // Past the shadow maps, buildings shade the ground through the street map.
+      .mul(mix(float(1), cityMask.sample(cityUv).b, cityT.mul(smoothstep(520, 700, dist))))
+      .mul(cloudShadow(wp.xz)),
   ) as unknown as typeof material.receivedShadowNode;
   return material;
 }

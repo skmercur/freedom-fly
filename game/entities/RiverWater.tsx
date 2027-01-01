@@ -30,6 +30,7 @@ import {
   sampleSunVisibility,
   sampleTerrainHeight,
 } from "@/game/systems/proceduralWorld";
+import { riverStrength } from "@/game/systems/algiers";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 
 /**
@@ -149,7 +150,8 @@ export function RiverWater() {
     const buildRow = (j: number, worldRow: number) => {
       const wz = worldRow * stepZ;
       const cx = getRiverCenterX(wz);
-      const hw = getRiverHalfWidth(wz) * 2.9;
+      // The ribbon closes where the sea takes over.
+      const hw = riverStrength(wz) < 0.05 ? 0 : getRiverHalfWidth(wz) * 2.9;
       const sun = sampleSunVisibility(cx, wz, RIVER_WATER_Y);
       for (let i = 0; i < row; i++) {
         const v = j * row + i;

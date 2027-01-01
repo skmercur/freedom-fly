@@ -1,0 +1,211 @@
+<!doctype html><meta charset="utf-8"><title>Bake Algiers</title><pre id="log"></pre>
+<script type="module">
+const log = (...a) => { document.getElementById("log").textContent += a.join(" ") + "\n"; console.log(a.join(" ")); };
+// Metres east and south of the origin. lib/constants.ts places it in the world.
+const LAT = 36.765, LON = 3.075, M_LAT = 110980, M_LON = 111320 * Math.cos((LAT * Math.PI) / 180);
+const X = (p) => (p.lon - LON) * M_LON, Z = (p) => (LAT - p.lat) * M_LAT;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const get = async (n) => (await fetch(n)).json();
+const post = (n, body) => fetch(n, { method: "POST", body });
+const hash = (i, s) => { let h = Math.imul(i + 1, 374761393) + Math.imul(s, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const canvas = (w, h) => { const c = new OffscreenCanvas(w, h); return [c, c.getContext("2d", { willReadFrequently: true })]; };
+
+// --- Map tiles ------------------------------------------------------------
+const files = await (await fetch("list")).json();
+async function mosaic(prefix, z) {
+  const t = files.filter((f) => f.startsWith(prefix)).map((f) => [f, ...f.match(/_(\d+)_(\d+)\./).slice(1).map(Number)]);
+  const x0 = Math.min(...t.map((a) => a[1])), y0 = Math.min(...t.map((a) => a[2]));
+  const w = Math.max(...t.map((a) => a[1])) - x0 + 1, h = Math.max(...t.map((a) => a[2])) - y0 + 1;
+  const [c, g] = canvas(w * 256, h * 256);
+  await Promise.all(t.map(async ([f, x, y]) => g.drawImage(await createImageBitmap(await (await fetch(f)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" }), (x - x0) * 256, (y - y0) * 256)));
+  const n = 2 ** z * 256;
+  const px = (x) => ((LON + x / M_LON + 180) / 360) * n - x0 * 256;
+  const py = (zz) => { const r = ((LAT - zz / M_LAT) * Math.PI) / 180; return ((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2) * n - y0 * 256; };
+  return { c, g, px, py, w: w * 256, h: h * 256 };
+}
+const dem = await mosaic("dem_13", 13), s2 = await mosaic("s2_14", 14);
+const d = dem.g.getImageData(0, 0, dem.w, dem.h).data;
+const raw = new Float32Array(dem.w * dem.h);
+for (let i = 0; i < raw.length; i++) raw[i] = Math.max(0, d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768);
+function blur(f, w, h, s) {
+  const r = Math.ceil(s * 2.5), k = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * s * s))), sum = k.reduce((a, b) => a + b);
+  const t = new Float32Array(f.length), o = new Float32Array(f.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let i = -r; i <= r; i++) v += f[y * w + clamp(x + i, 0, w - 1)] * k[i + r]; t[y * w + x] = v / sum; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let i = -r; i <= r; i++) v += t[clamp(y + i, 0, h - 1) * w + x] * k[i + r]; o[y * w + x] = v / sum; }
+  return o;
+}
+// The radar saw roofs as ground: smooth over a city block.
+const relief = blur(raw, dem.w, dem.h, 2.4);
+const bilinear = (f, w, h, x, y) => { x = clamp(x, 0, w - 1.001); y = clamp(y, 0, h - 1.001); const i = x | 0, j = y | 0, u = x - i, v = y - j, a = j * w + i; return (f[a] * (1 - u) + f[a + 1] * u) * (1 - v) + (f[a + w] * (1 - u) + f[a + w + 1] * u) * v; };
+const heightAt = (x, z) => bilinear(relief, dem.w, dem.h, dem.px(x) - 0.5, dem.py(z) - 0.5);
+
+// --- Coast: flood the sea from the open bay, then measure distances ----------
+const geom = (e) => (e.type === "relation" ? (e.members ?? []).filter((m) => m.geometry && m.role !== "inner").map((m) => m.geometry) : [e.geometry ?? []]);
+const [buildings, bldrel, roads, rail, coast, land, river] = (await Promise.all(["buildings", "bldrel", "roads", "rail", "coast", "land", "river"].map((n) => get(n + ".json")))).map((j) => j.elements);
+log("loaded", buildings.length, "buildings");
+const CR = 6, CW = 3440, CH = 2784, CX0 = -CW * CR / 2, CZ0 = -CH * CR / 2;
+const trace = (g, pts, res, x0, z0, close) => { pts.forEach((p, i) => g[i ? "lineTo" : "moveTo"]((X(p) - x0) / res, (Z(p) - z0) / res)); if (close) g.closePath(); };
+let sea;
+{
+  const [, g] = canvas(CW, CH);
+  g.fillStyle = "#000"; g.fillRect(0, 0, CW, CH); g.strokeStyle = "#fff"; g.lineWidth = 2;
+  for (const e of coast) { g.beginPath(); trace(g, e.geometry, CR, CX0, CZ0); g.stroke(); }
+  const px = g.getImageData(0, 0, CW, CH).data; sea = new Uint8Array(CW * CH);
+  const stack = [CW - 40 + 40 * CW];
+  while (stack.length) { const i = stack.pop(); if (sea[i] || px[i * 4] > 110) continue; sea[i] = 1; const x = i % CW; if (x) stack.push(i - 1); if (x < CW - 1) stack.push(i + 1); if (i >= CW) stack.push(i - CW); if (i < CW * (CH - 1)) stack.push(i + CW); }
+  g.fillStyle = "#000"; g.fillRect(0, 0, CW, CH); g.fillStyle = g.strokeStyle = "#fff"; g.lineWidth = 14 / CR;
+  for (const e of land) if (/pier|breakwater|groyne|quay/.test(e.tags?.man_made ?? "")) for (const p of geom(e)) { const closed = p.length > 3 && p[0].lat === p.at(-1).lat; g.beginPath(); trace(g, p, CR, CX0, CZ0, closed); closed ? g.fill() : g.stroke(); }
+  const q = g.getImageData(0, 0, CW, CH).data; for (let i = 0; i < sea.length; i++) if (q[i * 4] > 128) sea[i] = 0;
+  log("sea share", (sea.reduce((a, b) => a + b, 0) / sea.length).toFixed(3));
+}
+function edt(inside) {
+  const INF = 1e12, f = new Float64Array(CW * CH); for (let i = 0; i < f.length; i++) f[i] = inside[i] ? 0 : INF;
+  const m = Math.max(CW, CH), v = new Int32Array(m), zz = new Float64Array(m + 1), line = new Float64Array(m);
+  const pass = (n, at, step) => { let k = 0; v[0] = 0; zz[0] = -INF; zz[1] = INF; for (let q = 0; q < n; q++) line[q] = f[at + q * step];
+    for (let q = 1; q < n; q++) { let s; do { const r = v[k]; s = (line[q] + q * q - line[r] - r * r) / (2 * q - 2 * r); } while (s <= zz[k] && --k > -1); k++; v[k] = q; zz[k] = s; zz[k + 1] = INF; }
+    k = 0; for (let q = 0; q < n; q++) { while (zz[k + 1] < q) k++; f[at + q * step] = (q - v[k]) ** 2 + line[v[k]]; } };
+  for (let x = 0; x < CW; x++) pass(CH, x, CW);
+  for (let y = 0; y < CH; y++) pass(CW, y * CW, 1);
+  return f;
+}
+const toSea = edt(sea), toLand = edt(sea.map((s) => 1 - s)), shore = new Float32Array(CW * CH);
+for (let i = 0; i < shore.length; i++) shore[i] = (sea[i] ? 0.5 - Math.sqrt(toLand[i]) : Math.sqrt(toSea[i]) - 0.5) * CR;
+const shoreAt = (x, z) => bilinear(shore, CW, CH, (x - CX0) / CR - 0.5, (z - CZ0) / CR - 0.5);
+log("coast done");
+
+// --- Ground textures ------------------------------------------------------------
+const RES = 4.25, W = 4096, H = 3328, GX = -8020, GZ = -6950;
+const inRect = (x, z, m = 0) => x > GX + m && z > GZ + m && x < GX + W * RES - m && z < GZ + H * RES - m;
+const ROAD = { motorway: 11.5, motorway_link: 7, trunk: 11, trunk_link: 7, primary: 11, primary_link: 7, secondary: 9.5, secondary_link: 7, tertiary: 8.5, tertiary_link: 7, unclassified: 7, residential: 6.5, living_street: 5.5, service: 4.5, pedestrian: 5 };
+const road = new Float32Array(W * H).fill(-16);
+for (const e of roads) {
+  const t = e.tags ?? {}; if (t.tunnel === "yes" || t.layer < 0) continue;
+  const half = clamp(t.lanes ? t.lanes * 3.4 + 1 : ROAD[t.highway] ?? 5, 4, 20) / 2, R = half + 16;
+  for (let i = 1; i < e.geometry.length; i++) {
+    const ax = X(e.geometry[i - 1]), az = Z(e.geometry[i - 1]), bx = X(e.geometry[i]), bz = Z(e.geometry[i]), dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1;
+    const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - R - GX) / RES)), i1 = Math.min(W - 1, Math.ceil((Math.max(ax, bx) + R - GX) / RES)), j0 = Math.max(0, Math.floor((Math.min(az, bz) - R - GZ) / RES)), j1 = Math.min(H - 1, Math.ceil((Math.max(az, bz) + R - GZ) / RES));
+    for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) { const px = GX + (k + 0.5) * RES - ax, pz = GZ + (j + 0.5) * RES - az, u = clamp((px * dx + pz * dz) / L, 0, 1), s = half - Math.hypot(px - u * dx, pz - u * dz); if (s > road[j * W + k]) road[j * W + k] = s; }
+  }
+}
+log("roads done");
+
+// --- Buildings: shape, floors, style ------------------------------------------------
+const STYLE = { haussmann: 0, flats: 1, casbah: 2, slab: 3, office: 4, shed: 5, villa: 6 };
+/** Modelled by hand in scripts/blender/algiers.py. */
+const SKIP = new Set([459813182, 26614341, 624089531, 267210976, 1271711154, 1254988641]);
+const list = [];
+const tagged = [];
+const within = (pts, x, z) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if (pts[i][1] > z !== pts[j][1] > z && x < ((pts[j][0] - pts[i][0]) * (z - pts[i][1])) / (pts[j][1] - pts[i][1]) + pts[i][0]) c = !c; return c; };
+const industrial = land.filter((e) => /industrial|port|railway|depot/.test(e.tags?.landuse ?? "")).flatMap(geom).filter((p) => p.length > 3).map((p) => { const q = p.map((a) => [X(a), Z(a)]); const xs = q.map((a) => a[0]), zs = q.map((a) => a[1]); return { q, b: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] }; });
+function simplify(p, tol) {
+  const keep = new Uint8Array(p.length); keep[0] = keep[p.length - 1] = 1; const st = [[0, p.length - 1]];
+  while (st.length) { const [a, b] = st.pop(); let m = 0, k = -1; const dx = p[b][0] - p[a][0], dz = p[b][1] - p[a][1], L = Math.hypot(dx, dz); for (let i = a + 1; i < b; i++) { const q = L > 0.01 ? Math.abs((p[i][0] - p[a][0]) * dz - (p[i][1] - p[a][1]) * dx) / L : Math.hypot(p[i][0] - p[a][0], p[i][1] - p[a][1]); if (q > m) { m = q; k = i; } } if (m > tol) { keep[k] = 1; st.push([a, k], [k, b]); } }
+  return p.filter((_, i) => keep[i]);
+}
+const box = (p) => { let best = null; for (let i = 0; i < p.length; i++) { const [ax, az] = p[i], [bx, bz] = p[(i + 1) % p.length], L = Math.hypot(bx - ax, bz - az); if (L < 1) continue; const ux = (bx - ax) / L, uz = (bz - az) / L; let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9; for (const [x, z] of p) { const a = x * ux + z * uz, b = z * ux - x * uz; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); } const A = (a1 - a0) * (b1 - b0); if (!best || A < best[0]) best = [A, Math.max(a1 - a0, b1 - b0), Math.min(a1 - a0, b1 - b0)]; } return best; };
+for (const e of [...buildings, ...bldrel]) {
+  if (SKIP.has(e.id) || e.tags?.building === "roof" || e.tags?.location === "underground") continue;
+  for (const g of geom(e)) {
+    if (g.length < 4) continue;
+    let p = g.map((a) => [X(a), Z(a)]); if (Math.hypot(p[0][0] - p.at(-1)[0], p[0][1] - p.at(-1)[1]) > 0.5) continue;
+    // Start at the far corner so that simplification keeps both ends of it.
+    p = p.slice(0, -1); let far = 0; for (let i = 0; i < p.length; i++) if (p[i][0] + p[i][1] * 0.37 > p[far][0] + p[far][1] * 0.37) far = i;
+    p = [...p.slice(far), ...p.slice(0, far), p[far]]; p = simplify(p, 0.7).slice(0, -1);
+    if (p.length < 3 || p.length > 120) continue;
+    let A = 0, cx = 0, cz = 0; p.forEach(([x, z], i) => { const n = p[(i + 1) % p.length]; A += x * n[1] - n[0] * z; cx += x; cz += z; }); cx /= p.length; cz /= p.length; A /= 2;
+    if (A < 0) p.reverse(); A = Math.abs(A);
+    if (A < 16 || !inRect(cx, cz, 30) || shoreAt(cx, cz) < 1) continue;
+    const lv = parseFloat(e.tags?.["building:levels"]), ht = parseFloat(e.tags?.height);
+    const b = { p, A, cx, cz, t: e.tags ?? {}, floors: lv > 0 ? lv : ht > 0 ? Math.max(1, Math.round(ht / 3.1)) : 0, id: list.length, box: box(p) };
+    if (b.floors && A > 60) tagged.push(b); list.push(b);
+  }
+}
+const cells = new Map(); const ck = (x, z) => Math.floor(x / 150) * 1000 + Math.floor(z / 150);
+for (const b of tagged) { const k = ck(b.cx, b.cz); (cells.get(k) ?? cells.set(k, []).get(k)).push(b); }
+const near = (b) => { let s = 0, w = 0; for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const t of cells.get(ck(b.cx + i * 150, b.cz + j * 150)) ?? []) { const q = Math.exp(-((t.cx - b.cx) ** 2 + (t.cz - b.cz) ** 2) / 20000) * Math.exp(-Math.abs(Math.log(t.A / b.A))); s += t.floors * q; w += q; } return [s, w]; };
+const zone = (lat0, lat1, lon0, lon1) => { const a = [(lon0 - LON) * M_LON, (LAT - lat1) * M_LAT, (lon1 - LON) * M_LON, (LAT - lat0) * M_LAT]; return (x, z) => x > a[0] && x < a[2] && z > a[1] && z < a[3]; };
+const casbah = zone(36.7823, 36.7905, 3.0553, 3.0632), centre = zone(36.753, 36.7965, 3.0395, 3.066), bab = zone(36.79, 36.803, 3.043, 3.06), belcourt = zone(36.742, 36.762, 3.06, 3.09), hussein = zone(36.732, 36.745, 3.085, 3.12);
+for (const b of list) {
+  const { cx, cz, A, t } = b, [, long, short] = b.box ?? [0, 10, 10], r = hash(b.id, 1), r2 = hash(b.id, 2);
+  const works = /industrial|warehouse|hangar|shed|garage/.test(t.building) || industrial.some((q) => cx > q.b[0] && cx < q.b[2] && cz > q.b[1] && cz < q.b[3] && within(q.q, cx, cz));
+  const old = centre(cx, cz) || bab(cx, cz) || belcourt(cx, cz);
+  let style, floors;
+  if (casbah(cx, cz) && A < 420) { style = STYLE.casbah; floors = 2 + Math.round(r * 2.2); }
+  else if (works && (A > 220 || /industrial|warehouse/.test(t.building))) { style = STYLE.shed; floors = 2 + Math.round(r * 1.6 + Math.min(1.5, A / 4000)); }
+  else if (/office|commercial|government/.test(t.building) || t.office) { style = STYLE.office; floors = 4 + Math.round(r * 5); }
+  else if (!old && long > 34 && long / short > 2 && A > 320) { style = STYLE.slab; floors = r < 0.72 ? 5 : 9 + Math.round(r2 * 5); }
+  else if (old && A > 90) { style = r < 0.72 ? STYLE.haussmann : STYLE.flats; floors = 4 + Math.round(r2 * 2.4 + (A > 300 ? 0.8 : 0)); }
+  else if (hussein(cx, cz) && A > 110) { style = r < 0.4 ? STYLE.haussmann : STYLE.flats; floors = 3 + Math.round(r2 * 2.5); }
+  else if (A > 1400) { style = STYLE.office; floors = 2 + Math.round(r * 3); }
+  else if (A > 260) { style = STYLE.flats; floors = 3 + Math.round(r * 3); }
+  else { style = A > 70 && r < 0.55 ? STYLE.villa : STYLE.flats; floors = 1 + Math.round(r2 * 1.9 + Math.min(1, A / 220)); }
+  if (A < 45) floors = Math.min(floors, 2);
+  if (b.floors) floors = b.floors;
+  else if (style !== STYLE.shed && style !== STYLE.casbah) { const [s, w] = near(b); const k = w / (w + 0.8); floors = Math.round(floors * (1 - k) + (w ? s / w : 0) * k); }
+  if (t.building === "mosque") style = STYLE.casbah;
+  b.style = style; b.floors = clamp(floors, 1, 60); b.h = b.floors * (style === STYLE.haussmann ? 3.5 : 3.05) + 0.9;
+}
+log("kept", list.length, "styles", Object.entries(STYLE).map(([n, s]) => n + " " + list.filter((b) => b.style === s).length).join(", "));
+
+const roofs = { 0: [[196, 190, 178], [172, 104, 74]], 1: [[202, 197, 187], [186, 180, 170]], 2: [[222, 217, 205], [206, 200, 188]], 3: [[178, 174, 168], [196, 190, 182]], 4: [[176, 178, 180], [200, 198, 194]], 5: [[168, 176, 182], [150, 142, 132]], 6: [[176, 104, 72], [208, 202, 192]] };
+const fillAll = (g, draw) => { for (const b of list) { g.beginPath(); draw(b); g.fill(); } };
+const poly = (g, p, ox = 0, oz = 0) => { p.forEach(([x, z], i) => g[i ? "lineTo" : "moveTo"]((x + ox - GX) / RES, (z + oz - GZ) / RES)); g.closePath(); };
+const [ac, ag] = canvas(W, H);
+ag.imageSmoothingQuality = "high";
+for (let j = 0; j < H; j += 32) { const z0 = GZ + j * RES, z1 = z0 + 32 * RES, sx = s2.px(GX), sy = s2.py(z0); ag.drawImage(s2.c, sx, sy, s2.px(GX + W * RES) - sx, s2.py(z1) - sy, 0, j, W, 32); }
+const px = ag.getImageData(0, 0, W, H);
+const veg = new Float32Array(W * H);
+for (let i = 0; i < W * H; i++) { const r = px.data[i * 4], g = px.data[i * 4 + 1], b = px.data[i * 4 + 2]; veg[i] = clamp((g - r * 0.96) / 16, 0, 1) * clamp((g - b) / 22, 0, 1);
+  // The imagery is stretched for display: bring it back to ground colours.
+  const y = 0.3 * r + 0.6 * g + 0.1 * b, k = 0.62; [r, g, b].forEach((v, c) => { px.data[i * 4 + c] = clamp((y + (v - y) * k) * [1.1, 1.12, 1.16][c] + 6, 0, 255); }); }
+ag.putImageData(px, 0, 0);
+{ const im = ag.getImageData(0, 0, W, H); for (let i = 0; i < W * H; i++) { const k = clamp(road[i] / RES + 0.5, 0, 1) * 0.8; im.data[i * 4] += (112 - im.data[i * 4]) * k; im.data[i * 4 + 1] += (111 - im.data[i * 4 + 1]) * k; im.data[i * 4 + 2] += (109 - im.data[i * 4 + 2]) * k; } ag.putImageData(im, 0, 0); }
+ag.strokeStyle = "rgba(96,88,80,.8)"; ag.lineWidth = 1.2; for (const e of rail) if (e.tags.tunnel !== "yes") { ag.beginPath(); trace(ag, e.geometry, RES, GX, GZ); ag.stroke(); }
+fillAll(ag, (b) => { const q = roofs[b.style], c = q[hash(b.id, 5) < (b.style === 0 ? 0.62 : b.style === 6 ? 0.5 : 0.6) ? 0 : 1], k = 0.88 + hash(b.id, 6) * 0.2; ag.fillStyle = `rgb(${c.map((v) => Math.min(255, v * k) | 0)})`; poly(ag, b.p); });
+
+// Mask: R distance to the road edge, G light between buildings, B their sun shadows.
+const [oc, og] = canvas(W, H); og.fillStyle = "#fff"; fillAll(og, (b) => poly(og, b.p));
+const occ = og.getImageData(0, 0, W, H).data; let ao = new Float32Array(W * H); for (let i = 0; i < ao.length; i++) ao[i] = occ[i * 4 + 3] / 255; ao = blur(ao, W, H, 2.2);
+og.clearRect(0, 0, W, H); og.fillStyle = "#000"; const SUN = [-0.9138, -0.4061], COT = 1.4716;
+for (const b of list) { const k = b.h * COT, ox = SUN[0] * k, oz = SUN[1] * k; og.beginPath(); poly(og, b.p); og.fill(); og.beginPath(); poly(og, b.p, ox, oz); og.fill(); for (let i = 0; i < b.p.length; i++) { const a = b.p[i], n = b.p[(i + 1) % b.p.length]; og.beginPath(); poly(og, [a, n, [n[0] + ox, n[1] + oz], [a[0] + ox, a[1] + oz]]); og.fill(); } }
+const sh = og.getImageData(0, 0, W, H).data;
+const mask = new ImageData(W, H); for (let i = 0; i < W * H; i++) { mask.data[i * 4] = clamp(128 + road[i] * 7.9, 0, 255); mask.data[i * 4 + 1] = 255 * (1 - 0.62 * ao[i]); mask.data[i * 4 + 2] = 255 - sh[i * 4 + 3]; mask.data[i * 4 + 3] = 255; }
+og.globalCompositeOperation = "copy"; og.putImageData(mask, 0, 0);
+for (const [c, n, q] of [[ac, "albedo", 0.72], [oc, "mask", 0.8]]) {
+  await post(`algiers_${n}.webp`, await c.convertToBlob({ type: "image/webp", quality: q }));
+  const [hc, hg] = canvas(W / 2, H / 2); hg.imageSmoothingQuality = "high"; hg.drawImage(c, 0, 0, W / 2, H / 2);
+  await post(`algiers_${n}_half.webp`, await hc.convertToBlob({ type: "image/webp", quality: q }));
+}
+
+// --- Grids ------------------------------------------------------------------------------
+const deflate = async (u8) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+const b64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode(...u8.subarray(i, i + 32768)); return btoa(s); };
+const grid = (x0, z0, step, w, h, f) => { const o = new Float32Array(w * h); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) o[j * w + i] = f(x0 + i * step, z0 + j * step); return { x0, z0, step, w, h, o }; };
+/** Row-wise differences; 16-bit values as a plane of low and a plane of high bytes. */
+const pack = async ({ x0, z0, step, w, h, o }, scale, offset, wide) => { const n = w * h, u = new Uint8Array(wide ? n * 2 : n); for (let j = 0; j < h; j++) { let prev = 0; for (let i = 0; i < w; i++) { const k = j * w + i, v = clamp(Math.round(o[k] * scale + offset), 0, wide ? 65535 : 255), d = v - prev; prev = v; if (wide) { const zz = (d << 1) ^ (d >> 31); u[k] = zz & 255; u[n + k] = zz >> 8; } else u[k] = d & 255; } } const c = await deflate(u); log("grid", w, h, "packed", c.length); return { x0, z0, step, w, h, scale, offset, data: b64(c) }; };
+const heavy = new Set(["wood", "scrub"]);
+const [, vg] = canvas(512, 416); const GS = 40, GX0 = -10240, GZ0 = -8320;
+vg.fillStyle = "#000"; vg.fillRect(0, 0, 512, 416);
+const wood = (e) => heavy.has(e.tags?.natural) || e.tags?.landuse === "forest" ? 1 : /park|garden|nature_reserve/.test(e.tags?.leisure ?? "") || e.tags?.landuse === "cemetery" ? 0.6 : 0;
+for (const e of land) { const k = wood(e); if (!k) continue; vg.fillStyle = `rgb(${k * 255},0,0)`; for (const p of geom(e)) { if (p.length < 4) continue; vg.beginPath(); trace(vg, p, GS, GX0 - GS / 2, GZ0 - GS / 2, true); vg.fill(); } }
+const wd = vg.getImageData(0, 0, 512, 416).data, vegB = blur(veg, W, H, 3);
+const green = grid(GX0, GZ0, GS, 512, 416, (x, z) => { const i = Math.round((x - GX0) / GS) + Math.round((z - GZ0) / GS) * 512, w = wd[i * 4] / 255; if (!inRect(x, z, 20)) return w; const q = Math.floor((x - GX) / RES) + Math.floor((z - GZ) / RES) * W; const open = clamp(1 - ao[q] * 2.5, 0, 1); return clamp(Math.max(w, vegB[q] * 0.75) * open, 0, 1); });
+// El Harrach river, as x for evenly spaced z from the south edge of the map to the sea.
+const pts = river.filter((e) => (e.tags["name:fr"] ?? e.tags.name ?? "").includes("El Harrach")).flatMap((e) => e.geometry).map((p) => [X(p), Z(p)]).sort((a, b) => b[1] - a[1]);
+const course = []; for (let z = 8200; z >= 2400; z -= 200) { let s = 0, w = 0; for (const [x, pz] of pts) { const k = Math.exp(-((pz - z) ** 2) / 24000); s += x * k; w += k; } course.push(Math.round(s / w)); }
+log("river", course.join(" "));
+const meta = { origin: [LON, LAT], ground: { x: GX, z: GZ, w: W * RES, h: H * RES }, relief: await pack(grid(GX0, GZ0, GS, 512, 416, heightAt), 2, 0, true), shore: await pack(grid(-10320, -8352, 24, 860, 696, shoreAt), 1, 128, false), green: await pack({ ...green, o: green.o.map((v) => Math.round(v * 15) / 15) }, 15, 0, false), river: { z0: 8200, step: -200, x: course } };
+await post("algiers.json", JSON.stringify(meta));
+
+// --- Buildings file ---------------------------------------------------------------------
+const CELL = 1000, U = 5, bytes = []; const by = new Map();
+const vint = (v) => { v = v < 0 ? -v * 2 - 1 : v * 2; while (v > 127) { bytes.push((v & 127) | 128); v = Math.floor(v / 128); } bytes.push(v); };
+for (const b of list) { const k = Math.floor(b.cx / CELL) + "," + Math.floor(b.cz / CELL); (by.get(k) ?? by.set(k, []).get(k)).push(b); }
+const index = [];
+for (const [k, bs] of by) { const [ix, iz] = k.split(",").map(Number); bs.sort((a, b) => Math.floor(a.cz / 60) - Math.floor(b.cz / 60) || a.cx - b.cx); index.push([ix, iz, bs.length, bytes.length]); let lx = ix * CELL * U, lz = iz * CELL * U;
+  for (const b of bs) { bytes.push(b.p.length, b.style | (hash(b.id, 5) < (b.style === 0 ? 0.62 : b.style === 6 ? 0.5 : 0.6) ? 0 : 8), b.floors); b.p.forEach(([x, z]) => { const qx = Math.round(x * U), qz = Math.round(z * U); vint(qx - lx); vint(qz - lz); lx = qx; lz = qz; }); } }
+const head = new Int32Array(1 + index.length * 4); head[0] = index.length; index.forEach((a, i) => head.set(a, 1 + i * 4));
+const all = new Uint8Array(head.byteLength + bytes.length); all.set(new Uint8Array(head.buffer)); all.set(bytes, head.byteLength);
+await post("algiers.bin", await deflate(all));
+log("DONE cells", index.length, "verts", list.reduce((s, b) => s + b.p.length, 0));
+</script>

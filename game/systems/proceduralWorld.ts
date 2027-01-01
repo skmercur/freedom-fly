@@ -6,6 +6,16 @@ import {
   WORLD_SEED,
 } from "@/lib/constants";
 import { clamp } from "@/lib/math";
+import {
+  algiersElevation,
+  algiersGreen,
+  algiersRiverX,
+  algiersShore,
+  algiersWeight,
+  nearAlgiers,
+  outerShore,
+  riverStrength,
+} from "@/game/systems/algiers";
 
 /**
  * Deterministic alpine world generator (pure math, no Three.js / DOM imports so
@@ -192,13 +202,13 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 /** Centerline X of the meandering river at world z. */
 export function getRiverCenterX(z: number): number {
-  return (
+  const x =
     -520 +
     Math.sin((z - 700) * 0.00052) * 430 +
     Math.sin((z - 700) * 0.0013) * 150 +
     Math.sin((z - 700) * 0.0031) * 95 +
-    Math.sin((z - 700) * 0.0069) * 34
-  );
+    Math.sin((z - 700) * 0.0069) * 34;
+  return nearAlgiers(z) ? algiersRiverX(z, x) : x;
 }
 
 /** Half-width of the wetted channel at z (metres). */
@@ -220,6 +230,36 @@ export function airfieldFlattenFactor(x: number, z: number): number {
  * octaves, for occlusion marches and sun-shadow rays that only need the massif.
  */
 export function sampleTerrainHeight(x: number, z: number, detail = 1): number {
+  if (!nearAlgiers(z)) return generatedHeight(x, z, detail);
+
+  // Real relief inside Algiers, generated mountains around it, sea to the north.
+  const real = algiersWeight(x, z);
+  let h = 0;
+  if (real < 1) {
+    const s = outerShore(x, z);
+    if (s > 0) {
+      const inland = smoothstep(-400, 5200, s);
+      h = (generatedHeight(x, z, detail) - RIVER_WATER_Y) * inland;
+      h = Math.max(h, Math.min(2.5, s * 0.03));
+    } else {
+      h = Math.max(-45, s * 0.1);
+    }
+  }
+  if (real > 0) h += (algiersElevation(x, z) - h) * real;
+  h += RIVER_WATER_Y;
+
+  const river = riverStrength(z);
+  if (river > 0) {
+    const d = Math.abs(x - getRiverCenterX(z)) / getRiverHalfWidth(z);
+    if (d < 2.4) {
+      const bed = RIVER_WATER_Y - 2.9 + smoothstep(0.7, 2, d) * 4;
+      h += (Math.min(h, bed) - h) * (1 - smoothstep(1.1, 2.4, d)) * river;
+    }
+  }
+  return h;
+}
+
+function generatedHeight(x: number, z: number, detail: number): number {
   const full = detail >= 1;
 
   const warpX = gradNoise(x * 0.00021, z * 0.00021, 101) * 520;
@@ -348,6 +388,15 @@ export function surfaceMasks(
   slope: number,
   nz: number,
 ): SurfaceMasks {
+  const real = nearAlgiers(z) ? algiersWeight(x, z) : 0;
+  if (real > 0.5) {
+    const s = algiersShore(x, z);
+    _masks.forest = smoothstep(0.28, 0.7, algiersGreen(x, z)) * smoothstep(15, 40, s);
+    _masks.snow = 0;
+    _masks.gravel = 1 - smoothstep(4, 22, s);
+    _masks.dry = 0.6;
+    return _masks;
+  }
   const patch = gradNoise(x * 0.0021, z * 0.0021, 941);
   const fine = gradNoise(x * 0.012, z * 0.012, 977);
   const flat = airfieldFlattenFactor(x, z);
