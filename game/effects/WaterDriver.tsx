@@ -44,7 +44,7 @@ export function WaterDriver() {
           travelled -= STREAK_SPACING;
           for (const side of SIDES) {
             _spot.set(side, 0, 0).applyQuaternion(flight.quaternion).add(p).addScaledVector(flight.velocity, -travelled / speed);
-            water.addRipple({ position: _spot, strength: -0.06 * push, radius: 1.5, foam: push * 0.2 });
+            water.addRipple({ position: _spot, strength: -0.06 * push, radius: 1.5 });
           }
         }
       } else travelled = 0;
@@ -52,8 +52,8 @@ export function WaterDriver() {
       else if (!splashed) {
         splashed = true;
         if (crashReason === "water") {
-          water.addRipple({ position: p, strength: -2.2, radius: 5, foam: 1 });
-          water.addRipple({ position: p, strength: -0.8, radius: 9, foam: 0.8 });
+          water.addRipple({ position: p, strength: -2.2, radius: 4, foam: 0.6 });
+          water.addRipple({ position: p, strength: -0.8, radius: 9, foam: 0.38 });
         }
       }
       water.update(dt, p);
