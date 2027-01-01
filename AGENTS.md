@@ -438,6 +438,7 @@ pnpm dlx @gltf-transform/cli optimize input.glb public/models/output.glb \
    - [ ] Extensions used (`extensionsRequired`) match runtime decoders (`EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp`).
    - [ ] Verified in-engine on both WebGPU and WebGL2 (normals, winding, shadows, transparency, no console warnings).
    - [ ] Verified bounding box, orientation, ground contact, and collision behavior.
+   - [ ] `?v=` raised on the model URL in `lib/constants.ts` when a shipped file changes (`/models/*` is cached as immutable for a year).
    - [ ] Raw source kept out of `public/models/` (ignored in `.gitignore` if >10 MB).
 
 ---

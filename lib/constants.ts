@@ -8,7 +8,8 @@
 
 // --- Models & Textures (served from /public) ------------------------------
 /** Player aircraft (Blender multi-LOD + PIVOT_Propeller, nose along -Z). */
-export const AIRCRAFT_MODEL_URL = "/models/cessna.glb";
+// Models are cached as immutable for a year: raise `v` whenever the file changes.
+export const AIRCRAFT_MODEL_URL = "/models/cessna.glb?v=2";
 /** Home airfield complex (Blender trim-sheeted multi-LOD, strip along Z). */
 export const RUNWAY_MODEL_URL = "/models/airfield.glb";
 export const AIRFIELD_ALBEDO_URL = "/textures/airfield_albedo.webp";
