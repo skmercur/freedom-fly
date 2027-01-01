@@ -20,6 +20,7 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 - **Runway or air start** — take off from the home airfield, or begin above the river. The HUD points back to the airfield from anywhere.
 - **Flight assist** — on by default: levels the wings when you let go and prevents stalls and overloads. Switch it off in Settings for loops and rolls.
 - **Land anywhere flat enough** — gear down, gently, wings level. Hard or steep contact, trees, the river and a belly landing each end the flight.
+- **Crashes that depend on how you hit** — the aircraft tears into up to 19 jointed parts under the real contact loads: a belly landing slides and keeps its shape, a wingtip strike loses the wing, a dive breaks everything and burns. With crumpled skin, fire, smoke, debris, furrows and sinking wrecks.
 - **Wind you can choose** — calm, light, moderate or strong. Wind grows with height, with gusts and MIL-F-8785C turbulence ported from JSBSim. The windsock, trees, river and clouds follow it.
 - **Aircraft lights** — navigation lights, strobes, beacon and landing lights, switchable to navigation only or fully off.
 - **Dynamic sky** — drifting cumulus cloud field, speed-driven FOV, crash camera shake.
@@ -69,7 +70,8 @@ Then open [http://localhost:3000](http://localhost:3000).
 | **V**            | Wind: calm, light, moderate, strong |
 | **Mouse**        | Steer (aim to fly); RMB drag = free-look |
 | **Esc**          | Pause / resume               |
-| **Gamepad**      | Left stick = pitch/roll, triggers = throttle, D-pad = flaps, A = gear, X = lights, Y = wind |
+| **Space / Enter** | Fly again after a crash     |
+| **Gamepad**      | Left stick = pitch/roll, triggers = throttle, D-pad = flaps, A = gear (or fly again after a crash), X = lights, Y = wind |
 | **Touch**        | Left thumb-stick = roll/pitch, right rail = throttle, buttons for gear, flaps, lights and pause |
 
 Keep your angle of attack in check — pull too hard or fly too slow and the wing **stalls** (you'll feel the buffet). Turns are flown by banking: the lift vector tilts and the nose comes around. Touch down gently, wings level, and you can **land** and take off again.
@@ -84,7 +86,7 @@ components/              React gluing layer
   └─ ErrorBoundary.tsx
 game/
   ├─ entities/          Aircraft, Terrain, Scenery, RiverWater, Runway and their materials
-  ├─ effects/           Clouds, environment lighting, crash burst, shake
+  ├─ effects/           Clouds, environment lighting, crash fire and debris, shake
   ├─ hooks/             useKeyboard
   ├─ systems/           Flight physics, input, gamepad, terrain, scene, engine
   └─ ui/                FrontPage, HUD, Settings, TouchControls

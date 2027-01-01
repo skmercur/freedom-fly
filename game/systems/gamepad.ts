@@ -9,7 +9,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
  *   Right stick X   rudder
  *   Right trigger   throttle up · Left trigger  throttle down
  *   D-pad down/up   flaps down / up one notch (edge-triggered)
- *   A / X / Y       gear / lights / wind
+ *   A / X / Y       gear / lights / wind; A flies again after a crash
  */
 const DEADZONE = 0.15;
 
@@ -22,6 +22,16 @@ let prevWindButton = false;
 let prevDpadDown = false;
 let prevDpadUp = false;
 let wasConnected = false;
+
+/** After a crash, A starts the next flight. */
+export function gamepadConfirm(): boolean {
+  if (typeof navigator === "undefined" || !navigator.getGamepads) return false;
+  let pressed = false;
+  for (const p of navigator.getGamepads()) if (p?.connected && p.buttons[0]?.pressed) pressed = true;
+  const edge = pressed && !prevGearButton;
+  prevGearButton = pressed;
+  return edge;
+}
 
 export function pollGamepad(): void {
   if (typeof navigator === "undefined" || !navigator.getGamepads) return;

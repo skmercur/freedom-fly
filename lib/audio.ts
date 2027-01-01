@@ -3,7 +3,7 @@
  *
  * Synthesizes 100% of engine, propeller blade-pass, aerodynamic wind shear,
  * stall buffet rumble, overstress warning, wheel ground roll, flap actuator,
- * touchdown, crash, UI clicks, and ambient music with zero audio file downloads.
+ * touchdown, crashes (impacts, tearing, scraping, fire), UI clicks, and ambient music with zero audio file downloads.
  */
 
 type OscType = OscillatorType;
@@ -48,6 +48,11 @@ class AudioEngine {
   private rollGain: GainNode | null = null;
   private stressOsc: OscillatorNode | null = null;
   private stressGain: GainNode | null = null;
+
+  // Wreck: shared noise plus looping scrape and fire voices
+  private noise: AudioBuffer | null = null;
+  private scrapeGain: GainNode | null = null;
+  private fireGain: GainNode | null = null;
 
   /** Create/resume the AudioContext. Must be called from a user gesture. */
   ensure(): void {
@@ -153,6 +158,10 @@ class AudioEngine {
       data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 1.4));
     }
 
+    this.noise = buffer;
+    this.scrapeGain = this.loopNoise(buffer, "bandpass", 1350, 1.8, 1.7);
+    this.fireGain = this.loopNoise(buffer, "lowpass", 480, 0.7, 0.55);
+
     // Wind rush bandpass
     const windNoise = this.ctx.createBufferSource();
     windNoise.buffer = buffer;
@@ -215,6 +224,54 @@ class AudioEngine {
       .connect(this.stressGain)
       .connect(this.sfxGain);
     this.stressOsc.start(t0);
+  }
+
+  /** Endless filtered noise, silent until its gain is raised. */
+  private loopNoise(
+    buffer: AudioBuffer, type: BiquadFilterType, freq: number, q: number, rate: number,
+  ): GainNode {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.playbackRate.value = rate;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = freq;
+    filter.Q.value = q;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(filter).connect(gain).connect(this.sfxGain!);
+    src.start();
+    return gain;
+  }
+
+  /** One burst of filtered noise whose pitch falls from `from` to `to` Hz. */
+  private burst(from: number, to: number, dur: number, peak: number, type: BiquadFilterType, q: number): void {
+    if (!this.ctx || !this.sfxGain || !this.noise) return;
+    const t0 = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(from, t0);
+    filter.frequency.exponentialRampToValueAtTime(to, t0 + dur);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.001, peak), t0 + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(filter).connect(gain).connect(this.sfxGain);
+    src.start(t0, Math.random() * 1.2);
+    src.stop(t0 + dur + 0.05);
+  }
+
+  /** Sliding wreckage and burning fuel, both 0..1. */
+  setWreckAudio(scrape: number, fire: number): void {
+    if (!this.ctx || !this.scrapeGain || !this.fireGain) return;
+    const t = this.ctx.currentTime;
+    this.scrapeGain.gain.setTargetAtTime(scrape * 0.55, t, 0.05);
+    this.fireGain.gain.setTargetAtTime(fire * 0.3, t, 0.3);
   }
 
   /**
@@ -350,6 +407,30 @@ class AudioEngine {
     this.voice(94, 0.72, "square", 0.35, this.sfxGain, 0.05);
     this.voice(310, 0.28, "sawtooth", 0.3, this.sfxGain, 0.03);
     this.voice(480, 0.16, "triangle", 0.22, this.sfxGain, 0.07);
+  }
+
+  private lastMetal = 0;
+
+  /** Sheet metal hitting or tearing. Rate-limited: a wreck makes many at once. */
+  metal(strength: number, pitch: number): void {
+    if (!this.enabled || !this.sfxGain || !this.ctx) return;
+    if (this.ctx.currentTime - this.lastMetal < 0.045) return;
+    this.lastMetal = this.ctx.currentTime;
+    const f = pitch * (0.8 + Math.random() * 0.5);
+    this.burst(f * 3.2, f, 0.18 + strength * 0.4, 0.15 + strength * 0.75, "bandpass", 2.2);
+    this.voice(f * 0.23, 0.16 + strength * 0.25, "triangle", 0.5 * strength + 0.02, this.sfxGain);
+  }
+
+  /** Fuel going up: a deep thump under a long falling roar. */
+  explosion(strength: number): void {
+    if (!this.enabled || !this.sfxGain) return;
+    this.burst(900, 70, 2.4, Math.min(1, 0.75 * strength), "lowpass", 0.6);
+    this.voice(41, 1.3, "sine", 0.95, this.sfxGain);
+  }
+
+  splash(strength: number): void {
+    if (!this.enabled) return;
+    this.burst(2600, 420, 0.5 + strength, 0.2 + 0.6 * strength, "bandpass", 0.5);
   }
 
   /** Wheels-on-ground thump for a successful landing. */

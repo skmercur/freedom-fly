@@ -12,6 +12,7 @@ import { registerPropeller, stepEngine } from "@/game/systems/engine";
 import { flight } from "@/game/systems/flight";
 import { input } from "@/game/systems/input";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
+import { wreck } from "@/game/systems/wreckage";
 import { damp } from "@/lib/math";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -71,6 +72,9 @@ function AircraftModel() {
     const gearLeft = root.getObjectByName("PIVOT_Gear_Left");
     const gearRight = root.getObjectByName("PIVOT_Gear_Right");
 
+    /** Hidden while the torn model stands in; lights stay, only dark. */
+    const body: THREE.Object3D[] = [];
+
     const flapBaseZ = flapL ? flapL.position.z : 0;
 
     const container = new THREE.Group();
@@ -102,6 +106,7 @@ function AircraftModel() {
         lod.addLevel(obj, dist);
       }
       container.add(lod);
+      body.push(lod);
       lodRef.current = lod;
 
       // Mount all articulated sub-assemblies onto container
@@ -121,6 +126,7 @@ function AircraftModel() {
         if (p) {
           prepMesh(p, true);
           container.add(p);
+          body.push(p);
         }
       }
       propVisual = bindPropeller(container);
@@ -137,6 +143,7 @@ function AircraftModel() {
       );
       prepMesh(root, true);
       container.add(root);
+      body.push(root);
       propVisual = bindPropeller(container);
     }
 
@@ -154,7 +161,10 @@ function AircraftModel() {
 
     const unsub = registerFrameTask(FrameStage.EFFECTS, (state, dt) => {
       stepEngine(dt);
-      lightsRig.update(dt, useSettingsStore.getState().lights);
+      const wrecked = wreck.active && wreck.modelReady;
+      for (const o of body) o.visible = !wrecked;
+      lightsRig.update(dt, wrecked ? "off" : useSettingsStore.getState().lights);
+      if (wrecked) return;
 
       // Animate primary flight control surfaces smoothly with pilot inputs
       smPitch = damp(smPitch, input.pitch, 14, dt);

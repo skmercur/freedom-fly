@@ -8,10 +8,14 @@ import { resolveGroundContact } from "@/game/systems/groundContact";
 import { initPhysics, teleportBody } from "@/game/systems/physics";
 import { groundHeightAt } from "@/game/systems/terrain";
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
-import { pollGamepad } from "@/game/systems/gamepad";
+import { gamepadConfirm, pollGamepad } from "@/game/systems/gamepad";
 import { setMouseAxes } from "@/game/systems/input";
 import { setWindLevel } from "@/game/systems/wind";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
+import { endWreck, startWreck, stepWreck, wreck } from "@/game/systems/wreckage";
+import { CABIN } from "@/game/systems/wreckParts";
+import { hitsTree } from "@/game/systems/obstacles";
+import { RIVER_WATER_Y } from "@/game/systems/proceduralWorld";
 import { addTrauma, stepTrauma } from "@/game/effects/shake";
 import { audio } from "@/lib/audio";
 import { useGameStore } from "@/stores/gameStore";
@@ -31,6 +35,9 @@ import {
   RESPAWN_DELAY,
   RUNWAY_START,
   STALL_BUFFET,
+  WRECK_CAMERA_DISTANCE,
+  WRECK_CAMERA_HEIGHT,
+  WRECK_CAMERA_LIFT,
 } from "@/lib/constants";
 
 const freeLook = { active: false, yaw: 0, pitch: 0 };
@@ -50,6 +57,10 @@ const _camOffset = new THREE.Vector3();
 /** Jump the camera to its target next frame instead of sweeping across the map. */
 let cameraCut = true;
 let menuOrbit = 0.5;
+/** Bearing of the crash camera around the wreck (radians). */
+let wreckOrbit = 0;
+/** How far the crash camera has climbed to see over trees, 0..1. */
+let wreckLift = 0;
 /** The demo flight restarts before the valley it follows runs out (seconds). */
 const DEMO_SECONDS = 55;
 const _lookTarget = new THREE.Vector3();
@@ -59,6 +70,15 @@ const _boomRight = new THREE.Vector3();
 const FORWARD_LOCAL = new THREE.Vector3(0, 0, -1);
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
+/** Any tree between the wreck and the camera? */
+function viewBlocked(from: THREE.Vector3, offset: THREE.Vector3): boolean {
+  for (let i = 2; i <= 8; i++) {
+    const t = i / 8;
+    if (hitsTree(from.x + offset.x * t, from.y + offset.y * t, from.z + offset.z * t, 0.8)) return true;
+  }
+  return false;
+}
+
 /** Screens that show the demo flight behind them instead of a player's flight. */
 function isDemo(phase: GamePhase): boolean {
   return phase === "loading" || phase === "menu" || phase === "settings";
@@ -66,6 +86,7 @@ function isDemo(phase: GamePhase): boolean {
 
 /** Park a new aircraft on the runway, or release it above the river. */
 function spawn(): void {
+  endWreck();
   resolveHomeBase();
   const { phase, spawnPoint } = useGameStore.getState();
   if (!isDemo(phase) && spawnPoint === "runway") {
@@ -187,7 +208,7 @@ export function FlightRig() {
           audio().touchdown();
           addTrauma(0.25);
         } else if (contact !== "none") {
-          wreck(contact);
+          crash(contact);
         }
 
         if (flight.stalling && !flight.grounded) {
@@ -197,8 +218,18 @@ export function FlightRig() {
           addTrauma((0.8 + flight.stress) * dt);
         }
         if (flight.overstressed) {
-          wreck("overstress");
+          crash("overstress");
         }
+      }
+
+      if (store.phase === "crashed" && wreck.active) {
+        stepWreck(dt);
+        if (gamepadConfirm()) store.respawn();
+        // The camera, shadows and world streaming follow the cabin from here,
+        // trailing a little so the crash keeps its momentum on screen.
+        const cabin = wreck.pieces[CABIN].centre;
+        flight.renderPosition.lerp(cabin, 1 - Math.exp(-7 * dt));
+        flight.altitude = Math.max(0, cabin.y - groundHeightAt(cabin.x, cabin.z));
       }
 
       // Front page: the stick-free trim flies the aircraft up the valley.
@@ -220,6 +251,18 @@ export function FlightRig() {
         _forward.copy(FORWARD_LOCAL).applyQuaternion(flight.renderQuaternion);
         _boom.set(Math.sin(menuOrbit), 0, Math.cos(menuOrbit));
         _camTarget.copy(_boom).multiplyScalar(16).addScaledVector(WORLD_UP, 3.4);
+      } else if (wreck.active) {
+        wreckOrbit += dt * 0.11;
+        _forward.set(0, 0, 0);
+        const angle = wreckOrbit + freeLook.yaw;
+        _camTarget
+          .set(Math.sin(angle), 0, Math.cos(angle))
+          .multiplyScalar(WRECK_CAMERA_DISTANCE * (1 - 0.35 * wreckLift))
+          .addScaledVector(WORLD_UP, WRECK_CAMERA_HEIGHT + freeLook.pitch * 14 + WRECK_CAMERA_LIFT * wreckLift);
+        // Climb out of a forest until nothing stands in front of the wreck.
+        if (wreckLift < 1 && viewBlocked(flight.renderPosition, _camOffset)) {
+          wreckLift = Math.min(1, wreckLift + dt * 0.9);
+        }
       } else {
         if (!freeLook.active) {
           const ease = 1 - Math.exp(-6 * dt);
@@ -243,13 +286,17 @@ export function FlightRig() {
         _camOffset.copy(_camTarget);
         cameraCut = false;
       } else {
-        _camOffset.lerp(_camTarget, 1 - Math.exp(-CAMERA_SMOOTH * dt));
+        const rate = wreck.active ? 1.6 : CAMERA_SMOOTH;
+        _camOffset.lerp(_camTarget, 1 - Math.exp(-rate * dt));
       }
       camera.position.copy(flight.renderPosition).add(_camOffset);
 
       const camGround = groundHeightAt(camera.position.x, camera.position.z);
       camera.position.setY(
-        Math.max(camera.position.y, camGround + CAMERA_MIN_GROUND),
+        Math.max(
+          camera.position.y,
+          (wreck.active ? Math.max(camGround, RIVER_WATER_Y) : camGround) + CAMERA_MIN_GROUND,
+        ),
       );
 
       _lookTarget
@@ -300,8 +347,12 @@ export function FlightRig() {
   );
 }
 
-function wreck(reason: CrashReason): void {
+function crash(reason: CrashReason): void {
   useGameStore.getState().crash(reason);
   audio().crash();
   addTrauma(1);
+  // Start level with the chase camera, a little to the sunlit side.
+  wreckOrbit = Math.atan2(_camOffset.x, _camOffset.z) + 0.35;
+  wreckLift = 0;
+  startWreck(flight, reason);
 }

@@ -10,6 +10,8 @@
 /** Player aircraft (Blender multi-LOD + PIVOT_Propeller, nose along -Z). */
 // Models are cached as immutable for a year: raise `v` whenever the file changes.
 export const AIRCRAFT_MODEL_URL = "/models/cessna.glb?v=2";
+/** The same aircraft torn into parts (scripts/blender/wreck.py). */
+export const WRECK_MODEL_URL = "/models/wreck.glb?v=2";
 /** Home airfield complex (Blender trim-sheeted multi-LOD, strip along Z). */
 export const RUNWAY_MODEL_URL = "/models/airfield.glb";
 export const AIRFIELD_ALBEDO_URL = "/textures/airfield_albedo.webp";
@@ -233,7 +235,8 @@ export const RUNWAY_START = { x: 0, z: 448, heading: Math.PI } as const;
 /** Aircraft origin above the ground with the wheels down (model: 1.41 m). */
 export const GROUND_CLEARANCE = 1.42;
 export const GROUND_PROBE_HEIGHT = 4000;
-export const RESPAWN_DELAY = 2.2;
+/** Time to watch the wreck before a new aircraft appears (seconds). */
+export const RESPAWN_DELAY = 9;
 export const LANDING_MAX_SINK = 6;
 export const LANDING_MIN_UP = 0.88;
 export const LANDING_MAX_SLOPE = 3;
@@ -245,6 +248,24 @@ export const BRAKE_DECEL = 5;
 export const TIRE_GRIP = 6;
 export const PROBE_NOSE = 4;
 export const PROBE_WING = 5;
+
+// --- Crash breakup ---------------------------------------------------------
+/** Half the flight step: fast pieces need finer contact than the flight model. */
+export const WRECK_FIXED_DT = 1 / 120;
+export const WRECK_MAX_SUBSTEPS = 6;
+export const WRECK_FRICTION = 0.62;
+export const WRECK_RESTITUTION = 0.12;
+/** Collision ground laid out around the wreck (metres). */
+export const WRECK_PATCH_SIZE = 288;
+export const WRECK_PATCH_CELL = 4;
+/** Speed change that crushes a part completely (m/s). */
+export const WRECK_CRUMPLE_SPEED = 30;
+/** Impact speed at which the fuel is certain to catch fire (m/s). */
+export const WRECK_BURN_ENERGY = 62;
+export const WRECK_CAMERA_DISTANCE = 20;
+export const WRECK_CAMERA_HEIGHT = 6.5;
+/** Extra camera height when trees hide the wreck (metres). */
+export const WRECK_CAMERA_LIFT = 21;
 
 // --- Sky ------------------------------------------------------------------
 /** Flat-bottom altitude of the cumulus deck (metres). */

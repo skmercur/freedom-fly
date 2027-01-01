@@ -18,6 +18,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
  *   U                landing gear
  *   L                lights: all, navigation only, off
  *   V                wind: calm, light, moderate, strong
+ *   Space / Enter    fly again after a crash
  *   Esc              pause in flight; back to menu elsewhere
  */
 const PITCH_UP = new Set(["arrowup"]);
@@ -72,6 +73,12 @@ export function useKeyboard(): void {
       }
 
       if (e.repeat) return;
+
+      if (store.phase === "crashed" && (k === " " || k === "enter")) {
+        e.preventDefault();
+        store.respawn();
+        return;
+      }
 
       // Guard discrete flight shortcuts so they never fire while paused/in menus.
       if (store.phase === "flying") {

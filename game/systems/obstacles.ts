@@ -16,6 +16,29 @@ export function setTreeLookup(fn: TreeLookup | null): void {
   lookup = fn;
 }
 
+/** Visit every tree trunk within `radius` of (x, z). */
+export function forEachTree(
+  x: number,
+  z: number,
+  radius: number,
+  visit: (x: number, y: number, z: number, height: number) => void,
+): void {
+  const S = SCENERY_CELL_SIZE;
+  for (let cz = Math.floor((z - radius) / S); cz <= Math.floor((z + radius) / S); cz++) {
+    for (let cx = Math.floor((x - radius) / S); cx <= Math.floor((x + radius) / S); cx++) {
+      const trees = lookup?.(cx, cz);
+      if (!trees) continue;
+      for (let i = 0; i < trees.length; i += STRIDE) {
+        if ((trees[i] - x) ** 2 + (trees[i + 2] - z) ** 2 > radius * radius) continue;
+        const species = Math.floor(trees[i + 3] / 1000);
+        const scale = Math.floor(trees[i + 3] - species * 1000) / 100;
+        const height = TREE_HEIGHTS[species] * scale;
+        if (height >= 5) visit(trees[i], trees[i + 1], trees[i + 2], height);
+      }
+    }
+  }
+}
+
 /** True if a sphere of `radius` at (x, y, z) touches a tree crown. */
 export function hitsTree(x: number, y: number, z: number, radius: number): boolean {
   const trees = lookup?.(

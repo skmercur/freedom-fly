@@ -4,11 +4,12 @@ import { useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Environment } from "@/game/effects/Environment";
 import { Clouds } from "@/game/effects/Clouds";
-import { CrashBurst } from "@/game/effects/CrashBurst";
+import { CrashEffects } from "@/game/effects/CrashEffects";
 import { Terrain } from "@/game/entities/Terrain";
 import { RiverWater } from "@/game/entities/RiverWater";
 import { Scenery } from "@/game/entities/Scenery";
 import { Runway } from "@/game/entities/Runway";
+import { Wreckage } from "@/game/entities/Wreckage";
 import { FlightRig } from "@/game/systems/FlightRig";
 import {
   FrameStage,
@@ -27,7 +28,7 @@ const DEV = process.env.NODE_ENV !== "production";
  *   1. SIM (FlightRig: input, fixed-step physics, camera)
  *   2. WORLD (worldCuller frustum/occlusion init → Terrain, Runway, Scenery, Clouds)
  *   3. ENVIRONMENT (SkyDome, Sun, tracking Shadow Light — zero 1-frame lag!)
- *   4. EFFECTS (Aircraft engine/propeller/LOD, CrashBurst)
+ *   4. EFFECTS (Aircraft engine/propeller/LOD, CrashEffects)
  */
 export function Scene() {
   // Always update the camera frustum & culling stats at the start of WORLD
@@ -52,7 +53,8 @@ export function Scene() {
       <Scenery />
       <Clouds />
       <Environment />
-      <CrashBurst />
+      <Wreckage />
+      <CrashEffects />
     </>
   );
 }

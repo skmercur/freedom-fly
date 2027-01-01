@@ -32,23 +32,27 @@ const CRASH_TEXT = {
   },
 } as const;
 
-/** Brief end-of-flight overlay shown before the auto-respawn. */
+/** Names the cause once the first impact has been seen; skips the wait. */
 function CrashOverlay() {
   const reason = useGameStore((s) => s.crashReason);
+  const respawn = useGameStore((s) => s.respawn);
   const text = CRASH_TEXT[reason];
   return (
     <motion.div
       key="crashed"
-      className="pointer-events-none absolute inset-0 flex items-end justify-center pb-36"
+      className="pointer-events-none absolute inset-0 flex items-end justify-center px-4 pb-5 sm:pb-8"
       initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
+      animate={{ opacity: 1, transition: { delay: 1.1, duration: 0.35 } }}
+      exit={{ opacity: 0, transition: { duration: 0.15 } }}
     >
-      <div className="rounded-2xl border border-white/10 bg-black/60 px-8 py-5 text-center backdrop-blur">
-        <div className="text-2xl font-black tracking-tight text-white">
-          {text.title}
+      <div className="pointer-events-auto flex items-center gap-6 rounded-2xl border border-white/10 bg-black/60 py-3 pr-3 pl-6 backdrop-blur">
+        <div>
+          <div className="text-lg font-bold tracking-tight text-white">
+            {text.title}
+          </div>
+          <div className="text-sm text-white/85">{text.detail}</div>
         </div>
-        <div className="mt-1 text-sm text-white/85">{text.detail}</div>
+        <Button onClick={respawn}>Fly again</Button>
       </div>
     </motion.div>
   );
@@ -97,8 +101,8 @@ function PauseOverlay() {
 export function GameUI() {
   const phase = useGameStore((s) => s.phase);
   const { progress } = useProgress();
-  const inFlight =
-    phase === "flying" || phase === "paused" || phase === "crashed";
+  // The instruments go dark with the aircraft, leaving the wreck in clear view.
+  const inFlight = phase === "flying" || phase === "paused";
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden font-sans text-white">

@@ -47,6 +47,16 @@ const REQUIRED_MODELS = [
     requireWebP: true,
   },
   {
+    file: "wreck.glb",
+    maxKB: 700,
+    requiredNodes: [
+      "Cabin", "Nose", "Prop", "Tail", "Fin", "Rudder", "StabL", "StabR",
+      "WingInL", "WingInR", "WingOutL", "WingOutR", "FlapL", "FlapR",
+      "AileronL", "AileronR", "GearL", "GearR", "GearN",
+    ].map((p) => `SM_Wreck_${p}`),
+    requireWebP: false,
+  },
+  {
     file: "airfield.glb",
     maxKB: 200,
     requiredNodes: ["SM_Airfield_LOD0", "SM_Airfield_LOD1", "SM_Airfield_LOD2"],

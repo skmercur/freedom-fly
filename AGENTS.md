@@ -97,7 +97,7 @@ flowchart TD
         Scene --> Cld["Clouds.tsx (Wrapping Sprite Field)"]
         Scene --> Rig
         Rig --> Air["Aircraft.tsx + propeller.ts"]
-        Scene --> Burst["CrashBurst.tsx (Debris Points)"]
+        Scene --> Burst["Wreckage.tsx + CrashEffects.tsx"]
         Ter -. "registerTerrain()" .-> TerrainReg
         Rwy -. "addGroundCollider()" .-> TerrainReg
     end
@@ -189,6 +189,7 @@ freedom-fly/
 │   │   ├── Terrain.tsx          # Quadtree terrain: worker-built, pooled, geomorphed tiles
 │   │   ├── terrainMaterial.ts   # TSL terrain layers, baked light, cloud shadows
 │   │   ├── RiverWater.tsx       # River surface that follows the carved valley
+│   │   ├── Wreckage.tsx         # Draws the torn parts: crumple morph, soot, broken glass
 │   │   ├── Scenery.tsx          # Forest and rocks: instanced LOD0/LOD1 + one impostor draw
 │   │   ├── forestMaterials.ts   # Foliage lighting model and impostor material
 │   │   ├── airfieldMaterials.ts # Trim-sheet buildings and world-space tarmac
@@ -199,7 +200,8 @@ freedom-fly/
 │   │   ├── sunShadows.ts        # Three sun shadow maps: aircraft, near, far
 │   │   ├── atmosphere.ts        # Shared fog, cloud cover and cloud-shadow field
 │   │   ├── AircraftLights.tsx   # Navigation, strobe, beacon and landing lights
-│   │   ├── CrashBurst.tsx       # Pooled Three.Points debris burst on crash
+│   │   ├── CrashEffects.tsx     # Pooled fire, smoke, dust, spray, shards and ground scars
+│   │   ├── crashMaterials.ts    # TSL sprite and ground-scar materials
 │   │   └── shake.ts             # Trauma-squared camera shake channel
 │   ├── hooks/
 │   │   └── useKeyboard.ts       # Window keyboard listeners (QWERTY + AZERTY) → input bus / store
@@ -211,6 +213,8 @@ freedom-fly/
 │   │   ├── groundContact.ts     # Landing, rolling, braking and every crash cause
 │   │   ├── obstacles.ts         # Tree collision against the scatter data
 │   │   ├── proceduralWorld.ts   # Height, river, masks and baked light as pure functions
+│   │   ├── wreckParts.ts        # The 19 aircraft parts: mass, box, joint strength, fuel
+│   │   ├── wreckage.ts          # Breakup physics in a Rapier world of its own
 │   │   ├── worldTiles.ts        # Terrain tile and scatter builders (run in workers)
 │   │   ├── worldWorkers.ts      # Priority worker pool for world.worker.ts
 │   │   ├── culling.ts           # Frustum and heightfield occlusion culling
@@ -284,7 +288,7 @@ freedom-fly/
 
 ### Draw-Call Reduction, Instancing, LOD & Culling
 - **Instanced rendering**: Prefer `THREE.InstancedMesh` (or batched buffer geometry) for repeated scenery, foliage, cloud puffs, and props. (Current `Clouds.tsx` creates ~170–238 individual `THREE.Sprite` draw calls and is a top candidate for instancing.)
-- **Frustum culling**: Leave `frustumCulled = true` on all static and pooled world geometry. Only disable it (`frustumCulled = false`) on dynamic vertex-updated effects like `CrashBurst` where bounding spheres aren't recomputed every frame.
+- **Frustum culling**: Leave `frustumCulled = true` on all static and pooled world geometry. Only disable it (`frustumCulled = false`) on dynamic vertex-updated effects like `CrashEffects` where bounding spheres aren't recomputed every frame.
 - **Level of Detail (LOD)**: Large scenery assets and future AI aircraft must use `THREE.LOD` with simplified meshes at distance and distance fog (`fog` currently `1100..5200`) to hide pop-in and tile boundaries.
 - **Spatial streaming & pooling**: Keep fixed-size object pools (`Terrain` tile meshes, `Scenery` instance batches) that re-home on integer cell transitions instead of allocating/destroying meshes as the player flies.
 
@@ -365,6 +369,7 @@ flowchart LR
 | `airfield.glb` | 0.14 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 LODs, trim sheet | Built by `scripts/blender/airfield.py`. LOD0 is also the ground collider. |
 | `trees.glb` | 0.09 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 species × 2 LODs | Built by `scripts/blender/trees.py`, with the foliage and impostor atlases. |
 | `rocks.glb` | 0.04 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 shapes × 2 LODs | Built by `scripts/blender/trees.py`. |
+| `wreck.glb` | 0.62 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 19 parts, `Morph_Crumple` | Cut from `cessna.glb` by `scripts/blender/wreck.py -- <cessna.glb> <raw.glb>`, then `gltf-transform meshopt --level medium`. Borrows the liveries of `cessna.glb` at run time through the material names `M_C210_Fuselage` and `M_C210_Wing`. Rebuild it whenever `cessna.glb` changes. |
 
 Textures live in `public/textures/` and are budgeted in `scripts/validate-models.mjs`. Terrain layers, bark, asphalt, concrete and corrugated iron start from Poly Haven materials (CC0). `terrain_albedo.webp` and `terrain_normal_rough.webp` are vertical strips of the terrain layers, assembled with ffmpeg. The cloud atlases come from `clouds_render.py` (Cycles, six light directions) and `clouds_pack.py`. `public/showcase/` holds front-page stills captured in the game; recapture them when the look of the world changes.
 
@@ -578,7 +583,7 @@ Every coding agent working in this repository **MUST**:
 All P0–P2 risks from the initial audit have been resolved:
 - **Fixed Rapier Physics Timestep (`1/60s` + pose interpolation)**: Implemented in `game/systems/physics.ts` & `game/systems/flight.ts`.
 - **Deterministic Ordered Frame Loop (`SIM → WORLD → ENVIRONMENT → EFFECTS`)**: Implemented in `game/systems/frameLoop.ts` & `game/systems/Scene.tsx`, eliminating the 1-frame sky/shadow/world-wrap lag.
-- **GPU Resource Disposal & Zero Cache Mutation**: Explicit unmount `.dispose()` & `.disposeBoundsTree()` across `Aircraft`, `Runway`, `Terrain`, `Scenery`, `Clouds`, `Environment`, `CrashBurst`, and `propeller.ts`.
+- **GPU Resource Disposal & Zero Cache Mutation**: Explicit unmount `.dispose()` & `.disposeBoundsTree()` across `Aircraft`, `Runway`, `Terrain`, `Scenery`, `Clouds`, `Environment`, `Wreckage`, `CrashEffects`, and `propeller.ts`.
 - **Frustum Culling, Horizon/Heightfield Occlusion Culling, Batching, Object Pooling & 8-Azimuth Blender Impostors**: Implemented in `game/systems/culling.ts`, `game/systems/pool.ts`, `game/systems/proceduralWorld.ts`, `game/entities/Terrain.tsx`, `game/entities/Scenery.tsx`, and `game/effects/Clouds.tsx`.
 - **Blender Asset Pipeline (Trim Sheets, Cycles AO Light Baking, Multi-LODs, Mesh Quantization + Meshopt)**: Shipped `cessna.glb` (`PIVOT_Propeller` + `LOD0/1/2`), trim-sheeted `airfield.glb`, `trees.glb`, `rocks.glb` and the 8-azimuth tree impostor atlas in `public/textures/`.
 - **Procedural Web Audio Synthesizer & Input/Raycast Hygiene**: Upgraded `lib/audio.ts` (RPM-tracked sub-oscillator, multi-harmonic piston + prop blade-pass AM, stall buffet, overstress warning, ground roll, flap actuator), gated keyboard shortcuts in `useKeyboard.ts`, zeroed disconnected gamepad axes in `gamepad.ts`, removed duplicate ground raycast in `FlightRig.tsx`, pruned unused `@react-three/postprocessing`/`postprocessing` & dead helpers, and added Vitest + `scripts/validate-models.mjs`.
@@ -592,6 +597,9 @@ All P0–P2 risks from the initial audit have been resolved:
 - **Front page**: phases `loading`, `menu` and `settings` show a demo flight, flown by the stick-free trim. The page is in the static HTML, so it must not wait for the engine.
 - **Flight assist** (`settingsStore.flightAssist`, default on) limits bank, angle of attack and load. `flight.ts` only sees the `flight.assist` flag.
 - **Crash causes** are decided in `groundContact.ts`: `terrain`, `trees`, `water`, `gear`, plus `overstress` from `flight.ts`. Every input device must be able to lower the gear.
+- **Breakup**: a crash hands the aircraft to `wreckage.ts`, which builds a throwaway Rapier world of 19 jointed parts. Contact loads travel through the joints and tear those above the `strength` in `wreckParts.ts`, so the kind of crash decides what comes off. Tune strengths there and the rest in the `WRECK_*` constants; `tests/wreck.test.ts` holds the expected outcomes. `endWreck()` must free the world on every respawn.
+- **Crash warm-up**: `Wreckage` and `CrashEffects` draw at zero size for `WARM_UP_FRAMES` frames behind the front page so that shaders compile before the first impact. A new crash material must take part in it.
+- **After a crash** a new flight starts after `RESPAWN_DELAY`, or at once with "Fly again", Space, Enter or gamepad A.
 
 ### Remaining Future Enhancements
 - Add Prettier & GitHub Actions CI running `tsc --noEmit`, `eslint`, `vitest`, `validate:assets`, and `pnpm build`.
