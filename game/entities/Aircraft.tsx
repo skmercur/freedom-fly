@@ -5,13 +5,15 @@ import { useLoader } from "@react-three/fiber";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import { extractPropeller, type PropellerVisual } from "@/game/entities/propeller";
+import { bindPropeller, type PropellerVisual } from "@/game/entities/propeller";
 import { createAircraftLights } from "@/game/effects/AircraftLights";
+import { castInto, ShadowLayer } from "@/game/effects/sunShadows";
 import { registerPropeller, stepEngine } from "@/game/systems/engine";
 import { flight } from "@/game/systems/flight";
 import { input } from "@/game/systems/input";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { damp } from "@/lib/math";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import {
   AIRCRAFT_MODEL_ROTATION,
@@ -33,12 +35,12 @@ function Placeholder() {
  * Retractable Tricycle Landing Gear, Realistic Aviation Lighting & 3-Blade Prop.
  *
  * Articulated Blender pivots driven live every frame in `FrameStage.EFFECTS`:
- *   - `PIVOT_Flap_L`, `PIVOT_Flap_R`       — Slotted Fowler flaps (0°..40° + aft track)
+ *   - `PIVOT_Flap_L`, `PIVOT_Flap_R`       — Slotted Fowler flaps (0°..30° + aft track)
  *   - `PIVOT_Aileron_L`, `PIVOT_Aileron_R` — Counter-deflecting roll ailerons
  *   - `PIVOT_Elevator`                     — Pitch elevator
  *   - `PIVOT_Rudder`                       — Swept yaw rudder
  *   - `PIVOT_Gear_Nose`, `PIVOT_Gear_Left`, `PIVOT_Gear_Right` — Retractable C210 gear
- *   - `PIVOT_Propeller`                    — 3-blade constant-speed prop + radial blur disc
+ *   - `PIVOT_Propeller`                    — 3-blade constant-speed prop, spinner and blur annulus
  */
 function AircraftModel() {
   const gltf = useLoader(GLTFLoader, AIRCRAFT_MODEL_URL, (loader) => {
@@ -80,7 +82,8 @@ function AircraftModel() {
       obj.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {
-          m.castShadow = castShadow;
+          if (castShadow) castInto(m, ShadowLayer.AIRCRAFT);
+          else m.castShadow = false;
           m.receiveShadow = true;
           m.frustumCulled = true;
         }
@@ -120,9 +123,7 @@ function AircraftModel() {
           container.add(p);
         }
       }
-      if (propPivot) {
-        propVisual = extractPropeller(container);
-      }
+      propVisual = bindPropeller(container);
     } else {
       const box = new THREE.Box3().setFromObject(root);
       const size = box.getSize(new THREE.Vector3());
@@ -136,13 +137,13 @@ function AircraftModel() {
       );
       prepMesh(root, true);
       container.add(root);
-      propVisual = extractPropeller(container);
+      propVisual = bindPropeller(container);
     }
 
     if (propVisual) registerPropeller(propVisual);
 
     // Attach realistic aviation exterior + cockpit lighting anchored to Blender LIGHT_* sockets
-    const lightsRig = createAircraftLights(root);
+    const lightsRig = createAircraftLights(root, container);
     container.add(lightsRig.group);
     h.add(container);
 
@@ -153,7 +154,7 @@ function AircraftModel() {
 
     const unsub = registerFrameTask(FrameStage.EFFECTS, (state, dt) => {
       stepEngine(dt);
-      lightsRig.update(dt);
+      lightsRig.update(dt, useSettingsStore.getState().lights);
 
       // Animate primary flight control surfaces smoothly with pilot inputs
       smPitch = damp(smPitch, input.pitch, 14, dt);
@@ -162,7 +163,7 @@ function AircraftModel() {
 
       // Fowler slotted flaps: deflect downward + slide slightly aft along track
       if (flapL && flapR) {
-        const flapRad = -flight.flaps * 0.68; // ~39° max deflection downward
+        const flapRad = -flight.flaps * 0.52; // 30° at full travel
         const trackAft = flight.flaps * 0.12;
         flapL.rotation.x = flapRad;
         flapR.rotation.x = flapRad;

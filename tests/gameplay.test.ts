@@ -5,6 +5,7 @@ import { initPhysics, teleportBody } from "@/game/systems/physics";
 import { flight, resetFlight, stepFlight } from "@/game/systems/flight";
 import { resolveGroundContact, type ContactEvent } from "@/game/systems/groundContact";
 import { resetInput, setKeyboardAxes, setThrottleTarget } from "@/game/systems/input";
+import { setWindLevel } from "@/game/systems/wind";
 import { hitsTree, setTreeLookup } from "@/game/systems/obstacles";
 import { RIVER_WATER_Y, sampleTerrainHeight } from "@/game/systems/proceduralWorld";
 
@@ -45,6 +46,7 @@ beforeEach(() => {
   resetInput();
   setTreeLookup(null);
   flight.assist = true;
+  setWindLevel("light");
 });
 
 describe("Handling", () => {
@@ -84,6 +86,26 @@ describe("Handling", () => {
     expect(Math.abs(bank())).toBeLessThan(5);
   });
 
+  it("rides out every wind setting hands-off, more roughly as it strengthens", () => {
+    let calmer = 0;
+    for (const level of ["calm", "light", "moderate", "strong"] as const) {
+      setWindLevel(level);
+      place(0, 900, 700, 0, 80);
+      let roughness = 0;
+      let maxBank = 0;
+      fly(45, (t) => {
+        if (t < 5) return;
+        roughness += (flight.gForce - 1) ** 2;
+        maxBank = Math.max(maxBank, Math.abs(bank()));
+        expect(flight.stalling).toBe(false);
+      });
+      expect(roughness).toBeGreaterThanOrEqual(calmer);
+      expect(maxBank).toBeLessThan(12);
+      expect(flight.stress).toBe(0);
+      calmer = roughness;
+    }
+  });
+
   it("without assist, held aileron rolls through inverted", () => {
     place(0, 1400, 700, 0, 80);
     flight.assist = false;
@@ -116,6 +138,23 @@ describe("Ground operations", () => {
     expect(fly(20)).toBe("none");
     expect(Math.hypot(flight.velocity.x, flight.velocity.z)).toBeLessThan(0.5);
     expect(flight.position.z).toBeGreaterThan(420);
+  });
+
+  it("takes off and lands in strong wind", () => {
+    setWindLevel("strong");
+    place(RUNWAY_START.x, GROUND_CLEARANCE, RUNWAY_START.z, RUNWAY_START.heading, 0);
+    setThrottleTarget(1);
+    expect(
+      fly(30, () => keys(flight.airspeed > 39 && flight.altitude < 30 ? 0.6 : 0)),
+    ).toBe("none");
+    expect(flight.altitude).toBeGreaterThan(60);
+
+    place(0, GROUND_CLEARANCE + 1.5, 900, 0, 45);
+    flight.gear = 1;
+    flight.gearDown = true;
+    setThrottleTarget(0);
+    expect(fly(8)).toBe("touchdown");
+    expect(fly(20)).toBe("none");
   });
 
   it("reports a belly landing, a dive and a ditching by cause", () => {

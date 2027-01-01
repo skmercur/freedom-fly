@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { flight } from "@/game/systems/flight";
+import type { LightMode } from "@/types/game";
 
 /**
  * Realistic Aviation Exterior & Cockpit Lighting System.
@@ -10,21 +11,22 @@ import { flight } from "@/game/systems/flight";
  *   - Steady Port Red / Starboard Green / Tail White navigation lights
  *   - Authentic FAA double-flash Xenon wingtip strobes + wing glint flash
  *   - Rotating crimson anti-collision beacon atop the vertical stabilizer
- *   - Toggleable (`L` key) warm LED Landing & Taxi headlamps + volumetric cones
+ *   - Warm LED Landing & Taxi headlamps + volumetric cones
  *     + forward-aiming SpotLight illuminating the runway on approach
  *   - Subtle cyan-warm cockpit avionics interior glow
+ *
+ * `L` steps through every light, position lights only, and dark. Switched-off
+ * lights drop to zero intensity rather than leaving the scene, because changing
+ * the number of lights would recompile every material in view.
  */
 
-let landingLightsEnabled = true;
+/** Model materials that glow with the navigation and cabin lights… */
+const POSITION_GLOW = new Set(["M_Light_NavRed", "M_Light_NavGreen", "M_C210_Avionics"]);
+/** …and with the landing lights. */
+const LANDING_GLOW = new Set(["M_Light_Landing"]);
 
-export function toggleLandingLights(): boolean {
-  landingLightsEnabled = !landingLightsEnabled;
-  return landingLightsEnabled;
-}
-
-export function areLandingLightsEnabled(): boolean {
-  return landingLightsEnabled;
-}
+const NAV_INTENSITY = 2.2;
+const COCKPIT_INTENSITY = 1.1;
 
 /**
  * FAA double-flash xenon strobe envelope in [0..1] for elapsed time `t` (s).
@@ -111,7 +113,7 @@ function makeBeamTexture(): THREE.CanvasTexture {
 
 export interface AircraftLightsRig {
   group: THREE.Group;
-  update: (dt: number) => void;
+  update: (dt: number, mode: LightMode) => void;
   dispose: () => void;
 }
 
@@ -130,10 +132,36 @@ function socketPos(
   return new THREE.Vector3(...fallback);
 }
 
+/** Clone glowing model materials so they can be switched without touching the loader cache. */
+function claimGlow(
+  model: THREE.Object3D,
+  names: ReadonlySet<string>,
+): { mat: THREE.MeshStandardMaterial; lit: number }[] {
+  const clones = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+  model.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    const src = mesh.material as THREE.MeshStandardMaterial;
+    if (!names.has(src.name) || !src.emissive) return;
+    let clone = clones.get(src);
+    if (!clone) {
+      clone = src.clone();
+      clones.set(src, clone);
+    }
+    mesh.material = clone;
+  });
+  return [...clones.values()].map((mat) => ({ mat, lit: mat.emissiveIntensity }));
+}
+
 /**
- * Build and attach the full aviation lighting rig onto an aircraft container.
+ * Build the full aviation lighting rig.
+ * @param root   glTF scene holding the `LIGHT_*` sockets
+ * @param model  the visible aircraft, whose lamp glass glows with the lights
  */
-export function createAircraftLights(root: THREE.Object3D): AircraftLightsRig {
+export function createAircraftLights(
+  root: THREE.Object3D,
+  model: THREE.Object3D,
+): AircraftLightsRig {
   const group = new THREE.Group();
   group.name = "AircraftAviationLights";
 
@@ -178,15 +206,17 @@ export function createAircraftLights(root: THREE.Object3D): AircraftLightsRig {
   const pCockpit = socketPos(root, "LIGHT_Cockpit", [0, 0.34, -0.85]);
 
   // 1. Steady Navigation Lights (Port Red, Starboard Green, Tail White)
-  makeFlare(pNavPort, "#ff2218", 0.42, 0.8);
-  makeFlare(pNavStbd, "#18ff4c", 0.42, 0.8);
-  makeFlare(pNavTail, "#fff7e0", 0.3, 0.7);
+  const navFlares = [
+    makeFlare(pNavPort, "#ff2218", 0.42, 0.8),
+    makeFlare(pNavStbd, "#18ff4c", 0.42, 0.8),
+    makeFlare(pNavTail, "#fff7e0", 0.3, 0.7),
+  ];
 
-  const portLight = new THREE.PointLight("#ff261a", 2.2, 8, 2);
+  const portLight = new THREE.PointLight("#ff261a", NAV_INTENSITY, 8, 2);
   portLight.position.copy(pNavPort);
   group.add(portLight);
 
-  const stbdLight = new THREE.PointLight("#1aff52", 2.2, 8, 2);
+  const stbdLight = new THREE.PointLight("#1aff52", NAV_INTENSITY, 8, 2);
   stbdLight.position.copy(pNavStbd);
   group.add(stbdLight);
 
@@ -257,14 +287,45 @@ export function createAircraftLights(root: THREE.Object3D): AircraftLightsRig {
   group.add(landingSpot);
 
   // 5. Soft Cockpit Avionics Interior Glow
-  const cockpitLight = new THREE.PointLight("#4dc8ff", 1.1, 3.2, 2);
+  const cockpitLight = new THREE.PointLight("#4dc8ff", COCKPIT_INTENSITY, 3.2, 2);
   cockpitLight.position.copy(pCockpit);
   group.add(cockpitLight);
 
-  let clock = 0;
+  const positionGlow = claimGlow(model, POSITION_GLOW);
+  const landingGlow = claimGlow(model, LANDING_GLOW);
+  for (const g of [...positionGlow, ...landingGlow]) ownedMats.push(g.mat);
 
-  const update = (dt: number) => {
+  let clock = 0;
+  let applied: LightMode | null = null;
+
+  /** Steady lights change only with the switch. */
+  const applySwitch = (mode: LightMode) => {
+    applied = mode;
+    const position = mode !== "off";
+    for (const f of navFlares) f.sprite.visible = position;
+    strobeFlareL.sprite.visible = position;
+    strobeFlareR.sprite.visible = position;
+    beaconFlare.sprite.visible = position;
+    portLight.intensity = position ? NAV_INTENSITY : 0;
+    stbdLight.intensity = position ? NAV_INTENSITY : 0;
+    cockpitLight.intensity = position ? COCKPIT_INTENSITY : 0;
+    strobeFlashLight.intensity = 0;
+    beaconLight.intensity = 0;
+    for (const g of positionGlow) g.mat.emissiveIntensity = position ? g.lit : 0;
+
+    const landing = mode === "all";
+    landFlareL.sprite.visible = landing;
+    landFlareR.sprite.visible = landing;
+    beamL.visible = landing;
+    beamR.visible = landing;
+    landingSpot.intensity = 0;
+    for (const g of landingGlow) g.mat.emissiveIntensity = landing ? g.lit : 0;
+  };
+
+  const update = (dt: number, mode: LightMode) => {
     clock += dt;
+    if (mode !== applied) applySwitch(mode);
+    if (mode === "off") return;
 
     // Wingtip double-flash xenon strobe
     const strobe = evaluateStrobePulse(clock);
@@ -283,18 +344,11 @@ export function createAircraftLights(root: THREE.Object3D): AircraftLightsRig {
     beaconLight.intensity = 0.35 + beacon * 6.5;
 
     // Landing & taxi headlights (intensify volumetric glow near the runway/ground)
-    const on = landingLightsEnabled;
-    const lowAltBoost = Math.max(0, 1 - flight.altitude / 160);
-    landFlareL.sprite.visible = on;
-    landFlareR.sprite.visible = on;
-    beamL.visible = on;
-    beamR.visible = on;
-    if (on) {
+    if (mode === "all") {
+      const lowAltBoost = Math.max(0, 1 - flight.altitude / 160);
       // Beams barely register in daylight; only hint at them near the ground.
       coneMat.opacity = lowAltBoost * 0.03;
       landingSpot.intensity = 22 + lowAltBoost * 115;
-    } else {
-      landingSpot.intensity = 0;
     }
   };
 

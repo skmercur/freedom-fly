@@ -40,7 +40,7 @@ import {
   vec4,
   vertexColor,
 } from "three/tsl";
-import { cloudShadow, sunDirection } from "@/game/effects/atmosphere";
+import { cloudShadow, groundWind, sunDirection } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
 import { TREE_HEIGHTS as HEIGHTS } from "@/game/systems/obstacles";
 import { TREE_FAR_DIST, TREE_FULL_DIST } from "@/lib/constants";
@@ -73,6 +73,8 @@ class FoliageMaterial extends MeshPhysicalNodeMaterial {
 
 const WRAP = 0.25;
 const FOLIAGE_SPECULAR = 0.02;
+/** Sunlight that filters through needles instead of stopping at the first. */
+const LEAK = 0.45;
 const AZIMUTHS = 4;
 const SPECIES = 3;
 /** Atlas rows are rendered at these view elevations (degrees). */
@@ -189,7 +191,7 @@ export function createImpostorMaterial(
   const lit = vSun.mul(cloudShadow(positionWorld.xz)).mul(mix(0.55, 1, aoN));
   mat.emissiveNode = translucency(albedo, lit);
   mat.receivedShadowNode = Fn(([shadow]: [Node<"float">]) =>
-    shadow.mul(lit),
+    shadow.mul(1 - LEAK).add(LEAK).mul(lit),
   ) as unknown as typeof mat.receivedShadowNode;
   return mat;
 }
@@ -216,18 +218,26 @@ export function createFoliageMaterial(
   });
   const bend = pow(positionGeometry.y.div(20).max(0), 2);
   const reach = positionGeometry.xz.length().mul(0.02);
+  // Crowns lean downwind and rock around that lean; stronger wind, more of both.
+  const speed = groundWind.length();
   const phase = time.mul(1.3).add(seed);
-  const sway = sin(phase).mul(0.1).add(sin(phase.mul(2.7)).mul(0.04));
+  const rock = sin(phase).mul(0.7).add(sin(phase.mul(2.7)).mul(0.3));
+  const along = groundWind.mul(rock.mul(0.035).add(0.045));
+  const across = cos(phase.mul(0.8)).mul(speed.mul(0.014).add(0.03));
+  const flutter = sin(time.mul(3.1).add(positionGeometry.y.mul(2)).add(seed)).mul(
+    speed.mul(0.13).add(0.4),
+  );
   mat.positionNode = positionLocal.add(
     vec3(
-      bend.mul(sway),
-      reach.mul(sin(time.mul(3.1).add(positionGeometry.y.mul(2)).add(seed))),
-      bend.mul(cos(phase.mul(0.8)).mul(0.08)),
+      bend.mul(along.x.add(across)),
+      reach.mul(flutter),
+      bend.mul(along.y.sub(across)),
     ),
   );
   mat.colorNode = vec4(albedo.mul(mix(0.55, 1, ao)), sample.a);
   mat.alphaTestNode = float(0.38);
-  mat.aoNode = ao;
+  // Needles pass skylight on, so crowns never go fully dark inside.
+  mat.aoNode = mix(0.45, 1, ao);
   // Crown-shaped vertex normals, not flipped on back faces.
   const detail = texture(normalTex, uv()).rgb.mul(2).sub(1);
   const wn = normalize(
@@ -237,7 +247,7 @@ export function createFoliageMaterial(
   const lit = varying(info.y).mul(cloudShadow(positionWorld.xz)).mul(mix(0.45, 1, ao));
   mat.emissiveNode = translucency(albedo, lit).mul(isBark.select(0, 1));
   mat.receivedShadowNode = Fn(([shadow]: [Node<"float">]) =>
-    shadow.mul(lit),
+    shadow.mul(1 - LEAK).add(LEAK).mul(lit),
   ) as unknown as typeof mat.receivedShadowNode;
   return mat;
 }

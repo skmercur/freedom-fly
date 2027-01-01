@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import {
@@ -21,19 +21,27 @@ import {
 } from "three/tsl";
 import {
   cirrus,
+  groundWind,
   hazeNode,
   skyRadiance,
   sunDirection,
 } from "@/game/effects/atmosphere";
+import { SunShadowNode } from "@/game/effects/sunShadows";
 import { flight } from "@/game/systems/flight";
+import { sampleTerrainHeight } from "@/game/systems/proceduralWorld";
+import { surfaceWind } from "@/game/systems/wind";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { SUN_DIRECTION, SUN_INTENSITY } from "@/lib/constants";
 
 const SUN = new THREE.Vector3(...SUN_DIRECTION);
 const SKY_RADIUS = 20000;
-/** Half-extent of the shadow map's footprint (metres). */
-const SHADOW_EXTENT = 130;
-const SHADOW_MAP = 2048;
+/** Ground distance ahead of the camera that the near and far shadow maps centre on. */
+const NEAR_SHADOW_AHEAD = 85;
+const FAR_SHADOW_AHEAD = 430;
+/** Skylight strength: how much light reaches shaded ground. */
+const SKY_FILL = 1.6;
+/** Sway settles this fast after the wind changes (1/s). */
+const SWAY_RESPONSE = 1.2;
 
 /** Sky dome material; `forReflection` swaps the disc for a ground hemisphere. */
 function createSkyMaterial(forReflection: boolean): MeshBasicNodeMaterial {
@@ -67,8 +75,7 @@ function createSkyMaterial(forReflection: boolean): MeshBasicNodeMaterial {
  * Sun, sky, haze and image-based lighting.
  *
  * Runs in `FrameStage.ENVIRONMENT`, after the camera and aircraft have moved, so
- * the dome and shadow frustum never trail by a frame. The shadow frustum snaps
- * to whole texels to stop edges crawling in flight.
+ * the dome and shadow maps never trail by a frame. See sunShadows.ts for the maps.
  */
 export function Environment() {
   const gl = useThree((s) => s.gl) as unknown as WebGPURenderer;
@@ -105,7 +112,7 @@ export function Environment() {
     const pmrem = new PMREMGenerator(gl);
     const rt = pmrem.fromScene(envScene, 0, 0.1, 100);
     scene.environment = rt.texture;
-    scene.environmentIntensity = 1;
+    scene.environmentIntensity = SKY_FILL;
 
     return () => {
       nodeScene.fogNode = null;
@@ -117,25 +124,49 @@ export function Environment() {
     };
   }, [gl, get]);
 
-  useEffect(() => {
-    const right = new THREE.Vector3()
-      .crossVectors(new THREE.Vector3(0, 1, 0), SUN)
-      .normalize();
-    const up = new THREE.Vector3().crossVectors(SUN, right).normalize();
-    const texel = (SHADOW_EXTENT * 2) / SHADOW_MAP;
-    const center = new THREE.Vector3();
+  const shadows = useRef<SunShadowNode | null>(null);
+  // Before the first render, which compiles the shadow lookup into materials.
+  useLayoutEffect(() => {
+    const l = light.current;
+    if (!l) return;
+    const node = new SunShadowNode(l);
+    (l.shadow as THREE.DirectionalLightShadow & { shadowNode?: SunShadowNode }).shadowNode = node;
+    shadows.current = node;
+    return () => {
+      shadows.current = null;
+      node.dispose();
+    };
+  }, []);
 
-    return registerFrameTask(FrameStage.ENVIRONMENT, (state) => {
-      dome.current?.position.copy(state.camera.position);
+  useEffect(() => {
+    const ahead = new THREE.Vector3();
+    const near = new THREE.Vector3();
+    const far = new THREE.Vector3();
+    const onGround = (out: THREE.Vector3, from: THREE.Vector3, distance: number) => {
+      out.copy(from).addScaledVector(ahead, distance);
+      out.y = sampleTerrainHeight(out.x, out.z);
+    };
+
+    return registerFrameTask(FrameStage.ENVIRONMENT, (state, dt) => {
+      const cam = state.camera.position;
+      dome.current?.position.copy(cam);
+
+      const sway = groundWind.value;
+      const ease = 1 - Math.exp(-SWAY_RESPONSE * dt);
+      sway.x += (surfaceWind.x - sway.x) * ease;
+      sway.y += (surfaceWind.z - sway.y) * ease;
+
+      state.camera.getWorldDirection(ahead);
+      ahead.y = 0;
+      ahead.normalize();
+      onGround(near, cam, NEAR_SHADOW_AHEAD);
+      onGround(far, cam, FAR_SHADOW_AHEAD);
+      shadows.current?.aim(flight.renderPosition, Math.max(0, flight.altitude), near, far);
+
       const l = light.current;
       if (!l) return;
-      center.copy(flight.renderPosition);
-      const r = center.dot(right);
-      const u = center.dot(up);
-      center.addScaledVector(right, Math.round(r / texel) * texel - r);
-      center.addScaledVector(up, Math.round(u / texel) * texel - u);
-      l.position.copy(center).addScaledVector(SUN, 500);
-      target.position.copy(center);
+      l.position.copy(flight.renderPosition).addScaledVector(SUN, 500);
+      target.position.copy(flight.renderPosition);
       target.updateMatrixWorld();
     });
   }, [target]);
@@ -155,15 +186,6 @@ export function Environment() {
         intensity={SUN_INTENSITY}
         color="#fff0d9"
         target={target}
-        shadow-mapSize={[SHADOW_MAP, SHADOW_MAP]}
-        shadow-camera-left={-SHADOW_EXTENT}
-        shadow-camera-right={SHADOW_EXTENT}
-        shadow-camera-top={SHADOW_EXTENT}
-        shadow-camera-bottom={-SHADOW_EXTENT}
-        shadow-camera-near={100}
-        shadow-camera-far={1500}
-        shadow-bias={-0.0003}
-        shadow-normalBias={0.25}
       />
       <primitive object={target} />
     </>

@@ -36,6 +36,8 @@ import {
 export const sunDirection = uniform(new Vector3(...SUN_DIRECTION));
 /** Accumulated wind drift of the cloud deck (metres), set by <Clouds>. */
 export const cloudDrift = uniform(new Vector2());
+/** Surface wind (x, z) in m/s, smoothed: bends trees and roughens water. */
+export const groundWind = uniform(new Vector2());
 
 /** Clear-sky radiance along a world direction (linear, without the disc). */
 export const skyRadiance = Fn(([dirIn]: [Node<"vec3">]) => {

@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import { useGameStore } from "@/stores/gameStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { Button, GlassPanel } from "./primitives";
+import { Button, FlightOptions, GlassPanel } from "./primitives";
 
 /** A labelled on/off pill switch. */
 function Toggle({
@@ -37,7 +37,7 @@ function Toggle({
   );
 }
 
-/** Settings: SFX / music / mouse steering toggles and master volume. */
+/** Settings: sound, steering, assist, wind, lights and master volume. */
 export function SettingsPanel() {
   const toMenu = useGameStore((s) => s.toMenu);
   const {
@@ -55,13 +55,13 @@ export function SettingsPanel() {
 
   return (
     <motion.div
-      className="pointer-events-auto absolute inset-0 flex items-center justify-center overflow-y-auto p-6"
+      className="pointer-events-auto absolute inset-0 flex overflow-y-auto p-6"
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.96 }}
       transition={{ duration: 0.3 }}
     >
-      <GlassPanel className="w-full max-w-md p-8">
+      <GlassPanel className="m-auto w-full max-w-md p-6 sm:p-8">
         <h2 className="mb-6 text-center text-3xl font-bold text-white">
           Settings
         </h2>
@@ -91,6 +91,7 @@ export function SettingsPanel() {
             Assist levels the wings and prevents stalls. Turn it off for loops
             and rolls.
           </p>
+          <FlightOptions />
 
           <div className="rounded-2xl bg-white/5 px-4 py-3">
             <div className="mb-2 flex items-center justify-between font-medium text-white/85">

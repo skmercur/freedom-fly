@@ -4,9 +4,6 @@ import { useGameStore } from "@/stores/gameStore";
 import { audio } from "@/lib/audio";
 import type { PropellerVisual } from "@/game/entities/propeller";
 import {
-  PROP_BLUR_DISC_OPACITY,
-  PROP_BLUR_FULL,
-  PROP_BLUR_START,
   PROP_RPM_IDLE,
   PROP_RPM_MAX,
   PROP_RPM_SPOOL,
@@ -15,8 +12,7 @@ import {
 /**
  * Engine/propeller state (non-reactive singleton).
  *
- * Drives propeller spin (around the Blender-authored Z axis or legacy X axis),
- * blade-to-motion-blur-disc crossfade, and rich telemetry into AudioEngine.
+ * Owns the rpm, turns the propeller with it and feeds the audio engine.
  */
 let visual: PropellerVisual | null = null;
 let rpm = 0;
@@ -32,7 +28,9 @@ export function stepEngine(dt: number): void {
   const target = running || phase === "menu" || phase === "settings"
     ? PROP_RPM_IDLE + flight.throttle * (PROP_RPM_MAX - PROP_RPM_IDLE)
     : 0;
-  rpm = damp(rpm, target, PROP_RPM_SPOOL, dt);
+  // Pausing freezes the propeller where it is.
+  const paused = phase === "paused";
+  if (!paused) rpm = damp(rpm, target, PROP_RPM_SPOOL, dt);
 
   const groundSpeed = flight.grounded
     ? Math.hypot(flight.velocity.x, flight.velocity.z)
@@ -46,21 +44,5 @@ export function stepEngine(dt: number): void {
     groundRollFrac: running ? clamp(groundSpeed / 55, 0, 1) : 0,
   });
 
-  if (!visual) return;
-  const spinDelta = (rpm / 60) * 2 * Math.PI * dt;
-  if (visual.axis === "z") {
-    visual.pivot.rotation.z += spinDelta;
-  } else {
-    visual.pivot.rotation.x += spinDelta;
-  }
-
-  const blur = clamp(
-    (rpm / PROP_RPM_MAX - PROP_BLUR_START) / (PROP_BLUR_FULL - PROP_BLUR_START),
-    0,
-    1,
-  );
-  visual.discMaterial.opacity = blur * PROP_BLUR_DISC_OPACITY;
-  for (let i = 0; i < visual.bladeMaterials.length; i++) {
-    visual.bladeMaterials[i].opacity = 1 - 0.85 * blur;
-  }
+  if (!paused) visual?.spin(rpm, dt);
 }

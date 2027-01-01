@@ -10,6 +10,7 @@ import { groundHeightAt } from "@/game/systems/terrain";
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
 import { pollGamepad } from "@/game/systems/gamepad";
 import { setMouseAxes } from "@/game/systems/input";
+import { setWindLevel } from "@/game/systems/wind";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { addTrauma, stepTrauma } from "@/game/effects/shake";
 import { audio } from "@/lib/audio";
@@ -174,6 +175,7 @@ export function FlightRig() {
         teleportBody(flight.position, flight.quaternion, flight.velocity);
       }
 
+      setWindLevel(useSettingsStore.getState().windLevel);
       if (flying) {
         pollGamepad();
         flight.assist = useSettingsStore.getState().flightAssist;

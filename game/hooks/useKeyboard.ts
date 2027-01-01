@@ -3,8 +3,8 @@
 import { useEffect } from "react";
 import { setKeyboardAxes, setThrottleTarget } from "@/game/systems/input";
 import { extendFlaps, retractFlaps, toggleGear } from "@/game/systems/flight";
-import { toggleLandingLights } from "@/game/effects/AircraftLights";
 import { useGameStore } from "@/stores/gameStore";
+import { useSettingsStore } from "@/stores/settingsStore";
 
 /**
  * Controls are matched by the key's *label* (`event.key`), not its physical
@@ -15,6 +15,9 @@ import { useGameStore } from "@/stores/gameStore";
  *   A·Q / D·E        rudder (yaw left / right)  (Q = AZERTY's "A")
  *   1–4              throttle presets (idle / 50% / 75% / full)
  *   F / G            flaps down / up one notch
+ *   U                landing gear
+ *   L                lights: all, navigation only, off
+ *   V                wind: calm, light, moderate, strong
  *   Esc              pause in flight; back to menu elsewhere
  */
 const PITCH_UP = new Set(["arrowup"]);
@@ -85,7 +88,11 @@ export function useKeyboard(): void {
           return;
         }
         if (k === "l") {
-          toggleLandingLights();
+          useSettingsStore.getState().cycleLights();
+          return;
+        }
+        if (k === "v") {
+          useSettingsStore.getState().cycleWind();
           return;
         }
         if (k === "u") {

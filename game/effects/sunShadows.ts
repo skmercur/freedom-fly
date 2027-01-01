@@ -1,0 +1,193 @@
+import * as THREE from "three";
+import { ShadowBaseNode, type Node, type NodeBuilder } from "three/webgpu";
+import {
+  abs,
+  dot,
+  float,
+  Fn,
+  max,
+  min,
+  mix,
+  positionWorld,
+  shadow,
+  smoothstep,
+  uniform,
+} from "three/tsl";
+import { SUN_DIRECTION } from "@/lib/constants";
+
+/**
+ * Sun shadows in three maps, each with its own casters:
+ *
+ *   aircraft  only the aircraft, fitted to it. The volume runs along the sun's
+ *             rays, so it also holds the aircraft's shadow on the ground.
+ *   near      trees, rocks and buildings around the camera.
+ *   far       the same plus impostor trees, over a wide area at low resolution.
+ *             Redrawn every few frames: nothing out there moves quickly.
+ *
+ * Separate casters mean nothing is drawn twice at high resolution, and the maps
+ * combine with a plain minimum. Terrain shadowing itself is baked per tile.
+ */
+export const ShadowLayer = { AIRCRAFT: 1, NEAR: 2, FAR: 3 } as const;
+
+/** Make an object cast into the given maps (it stays visible on layer 0). */
+export function castInto(object: THREE.Object3D, ...layers: number[]): void {
+  object.castShadow = layers.length > 0;
+  for (const l of layers) object.layers.enable(l);
+}
+
+interface CascadeSpec {
+  layer: number;
+  /** Half-width of the map's footprint (metres). */
+  extent: number;
+  mapSize: number;
+  bias: number;
+  normalBias: number;
+  /** Filter radius in texels. */
+  radius: number;
+}
+
+const SPECS: Record<"aircraft" | "near" | "far", CascadeSpec> = {
+  aircraft: { layer: ShadowLayer.AIRCRAFT, extent: 8, mapSize: 1024, bias: -0.00004, normalBias: 0.025, radius: 2 },
+  near: { layer: ShadowLayer.NEAR, extent: 140, mapSize: 2048, bias: -0.0002, normalBias: 0.2, radius: 1.8 },
+  far: { layer: ShadowLayer.FAR, extent: 720, mapSize: 2048, bias: -0.0006, normalBias: 1, radius: 1.4 },
+};
+/** Frames between redraws of the far map. */
+const FAR_INTERVAL = 5;
+const LIGHT_DISTANCE = 600;
+const LIGHT_FAR = 2200;
+
+const SUN = new THREE.Vector3(...SUN_DIRECTION).normalize();
+const RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN).normalize();
+const UP = new THREE.Vector3().crossVectors(SUN, RIGHT).normalize();
+
+/** One map: a stand-in light that the shadow node reads its pose from. */
+class Cascade {
+  readonly light = new THREE.Object3D() as THREE.Object3D & {
+    target: THREE.Object3D;
+    shadow: THREE.DirectionalLightShadow;
+  };
+  /** Footprint centre of the map as last drawn. */
+  readonly center = uniform(new THREE.Vector3());
+  readonly node: Node<"float">;
+
+  constructor(
+    template: THREE.DirectionalLight,
+    readonly spec: CascadeSpec,
+  ) {
+    const s = template.shadow.clone();
+    s.mapSize.set(spec.mapSize, spec.mapSize);
+    s.bias = spec.bias;
+    s.normalBias = spec.normalBias;
+    s.radius = spec.radius;
+    const cam = s.camera;
+    cam.left = cam.bottom = -spec.extent;
+    cam.right = cam.top = spec.extent;
+    cam.near = 10;
+    cam.far = LIGHT_FAR;
+    cam.layers.set(spec.layer);
+    cam.updateProjectionMatrix();
+    this.light.castShadow = true;
+    this.light.target = new THREE.Object3D();
+    this.light.shadow = s;
+    this.light.name = "SunShadow";
+    this.node = shadow(
+      this.light as unknown as THREE.DirectionalLight,
+      s,
+    ) as unknown as Node<"float">;
+  }
+
+  /** Centre on a world point, snapped to whole texels so edges do not crawl. */
+  aim(x: number, y: number, z: number): void {
+    const texel = (this.spec.extent * 2) / this.spec.mapSize;
+    const c = this.center.value.set(x, y, z);
+    const r = c.dot(RIGHT);
+    const u = c.dot(UP);
+    c.addScaledVector(RIGHT, Math.round(r / texel) * texel - r);
+    c.addScaledVector(UP, Math.round(u / texel) * texel - u);
+    this.light.position.copy(c).addScaledVector(SUN, LIGHT_DISTANCE);
+    this.light.target.position.copy(c);
+    this.light.updateMatrixWorld();
+    this.light.target.updateMatrixWorld();
+  }
+
+  /** 0 at the footprint's centre, 1 at its edge. */
+  edge(): Node<"float"> {
+    const d = positionWorld.sub(this.center);
+    const r = abs(dot(d, uniform(RIGHT)));
+    const u = abs(dot(d, uniform(UP)));
+    return max(r, u).div(this.spec.extent);
+  }
+}
+
+type ShadowFilter = (shadow: Node<"float">) => Node<"float">;
+
+export class SunShadowNode extends ShadowBaseNode {
+  private readonly aircraft: Cascade;
+  private readonly near: Cascade;
+  private readonly far: Cascade;
+  private frame = 0;
+
+  constructor(light: THREE.DirectionalLight) {
+    super(light);
+    this.aircraft = new Cascade(light, SPECS.aircraft);
+    this.near = new Cascade(light, SPECS.near);
+    this.far = new Cascade(light, SPECS.far);
+    this.far.light.shadow.autoUpdate = false;
+    for (const c of this.cascades()) light.parent?.add(c.light, c.light.target);
+  }
+
+  private cascades(): Cascade[] {
+    return [this.aircraft, this.near, this.far];
+  }
+
+  /**
+   * @param aircraft  aircraft position
+   * @param altitude  its height above ground, which softens its shadow
+   * @param near      ground point around which trees need sharp shadows
+   * @param far       ground point around which the wide map is centred
+   */
+  aim(
+    aircraft: THREE.Vector3,
+    altitude: number,
+    near: THREE.Vector3,
+    far: THREE.Vector3,
+  ): void {
+    this.aircraft.aim(aircraft.x, aircraft.y, aircraft.z);
+    // The sun is half a degree wide: shadows blur with distance to the ground.
+    this.aircraft.light.shadow.radius = SPECS.aircraft.radius + Math.min(8, altitude * 0.06);
+    this.near.aim(near.x, near.y, near.z);
+    if (this.frame++ % FAR_INTERVAL === 0) {
+      this.far.aim(far.x, far.y, far.z);
+      this.far.light.shadow.needsUpdate = true;
+    }
+  }
+
+  setup(builder: NodeBuilder): Node {
+    // Materials fold baked and cloud shadow into every lookup, so the value
+    // outside all maps has to pass through the same filter.
+    const filter = (
+      builder as unknown as { material: { receivedShadowNode?: ShadowFilter } }
+    ).material.receivedShadowNode;
+    return Fn(() => {
+      const open = filter ? filter(float(1)) : float(1);
+      const wide = mix(this.far.node, open, smoothstep(0.82, 0.98, this.far.edge()));
+      const world = mix(this.near.node, wide, smoothstep(0.84, 0.97, this.near.edge()));
+      return min(this.aircraft.node, world);
+    })() as unknown as Node;
+  }
+
+  /** The three inner nodes draw their own maps; there is nothing to do here. */
+  updateBefore(): undefined {
+    return undefined;
+  }
+
+  dispose(): void {
+    for (const c of this.cascades()) {
+      c.light.parent?.remove(c.light.target);
+      c.light.parent?.remove(c.light);
+      c.node.dispose();
+      c.light.shadow.dispose();
+    }
+    super.dispose();
+  }
+}

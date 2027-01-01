@@ -28,7 +28,7 @@ import { cloudCoverAt, cloudDrift, sunDirection } from "@/game/effects/atmospher
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { cullingStats, worldCuller } from "@/game/systems/culling";
 import { hash2D } from "@/game/systems/proceduralWorld";
-import { wind } from "@/game/systems/wind";
+import { deckWind } from "@/game/systems/wind";
 import {
   CLOUD_BASE,
   CLOUD_CELL,
@@ -194,8 +194,8 @@ function CloudDeck() {
 
     const unsub = registerFrameTask(FrameStage.WORLD, (state, dt) => {
       const drift = cloudDrift.value;
-      drift.x += wind.x * dt;
-      drift.y += wind.z * dt;
+      drift.x += deckWind.x * dt;
+      drift.y += deckWind.z * dt;
       const cam = state.camera.position;
       const cx = Math.floor((cam.x - drift.x) / CLOUD_CELL);
       const cz = Math.floor((cam.z - drift.y) / CLOUD_CELL);

@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { clamp, damp } from "@/lib/math";
 import {
-  ADVERSE_YAW,
   ALPHA_FULL_DOWN,
   ALPHA_FULL_UP,
   ALPHA_STIFFNESS,
@@ -10,15 +9,11 @@ import {
   ASSIST_G,
   ASSIST_PITCH,
   ASSIST_ROLL_RATE,
+  AIR_DENSITY,
   AIR_DENSITY_H,
-  CL_ALPHA,
-  CL_MAX,
-  CL_RECOVER,
+  AIRCRAFT_MASS,
   CONTROL_REF_Q,
-  DRAG_INDUCED_K,
-  DRAG_K,
-  FLAP_CD,
-  FLAP_CL,
+  ENGINE_POWER_SCALE,
   FLAP_MAX_SPEED,
   FLAP_NOTCH_DEG,
   FLAP_OVERSPEED_STRESS,
@@ -27,32 +22,57 @@ import {
   G_LIMIT_POS,
   GEAR_CD,
   GRAVITY,
-  GROUND_EFFECT_SPAN,
+  GROUND_EFFECT_DRAG,
   INERTIA_ROLL,
-  LIFT_GROUND_EFFECT,
+  INERTIA_YAW,
   PHYSICS_FIXED_DT,
   PHYSICS_MAX_SUBSTEPS,
   PITCH_DAMPING,
   PITCH_HOLD,
-  ROLL_RATE,
   ROLL_RESPONSE,
   ROTATE_SPEED,
-  STALL_ALPHA,
   START_THROTTLE,
   STRESS_RATE,
   STRESS_RECOVER,
   THROTTLE_RESPONSE,
-  THRUST_MAX,
-  THRUST_SPEED_DROP,
   TORQUE_FACTOR,
   TRIM_SPEED,
   TRIM_SPEED_FLAPS,
-  YAW_DAMPING,
-  YAW_RATE,
-  YAW_STABILITY,
+  WING_HEIGHT,
+  YAW_DAMPER,
 } from "@/lib/constants";
 import { consumeThrottleTarget, input } from "@/game/systems/input";
-import { stepWind, wind } from "@/game/systems/wind";
+import {
+  gustRates,
+  steadyWind,
+  stepWind,
+  wind,
+} from "@/game/systems/wind";
+import { resetTurbulence } from "@/game/systems/turbulence";
+import {
+  AILERON_MAX,
+  ALPHA_STALL,
+  alphaForLift,
+  CD0_GEAR_DOWN,
+  CL_AILERON,
+  CL_BETA,
+  CL_P,
+  CN_AILERON,
+  CN_BETA,
+  CN_R,
+  CN_RUDDER,
+  CY_BETA,
+  dragDueToAlpha,
+  dragDueToFlaps,
+  dragDueToSideslip,
+  groundLiftFactor,
+  IZZ,
+  liftCoefficient,
+  propellerThrust,
+  RUDDER_MAX,
+  WING_AREA,
+  WING_SPAN,
+} from "@/game/systems/c182";
 import { audio } from "@/lib/audio";
 import {
   physicsReady,
@@ -164,31 +184,18 @@ const _torque = new THREE.Vector3();
 const _qInv = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const DEG = Math.PI / 180;
+
+// JSBSim coefficients become accelerations through these. `q` in this file is
+// dynamic pressure over sea-level density, so the density lives here.
+/** Force coefficient to acceleration, per unit q. */
+const FORCE_K = (AIR_DENSITY * WING_AREA) / AIRCRAFT_MASS;
+/** Yaw moment coefficient to angular acceleration, per unit q. */
+const YAW_K = (AIR_DENSITY * WING_AREA * WING_SPAN) / IZZ;
+/** Roll rate per m/s of airspeed that one unit of roll moment settles at. */
+const ROLL_K = 2 / (WING_SPAN * -CL_P);
+const MAX_FLAP_DEG = FLAP_NOTCH_DEG[FLAP_NOTCH_DEG.length - 1];
 const FORWARD_LOCAL = new THREE.Vector3(0, 0, -1);
 const UP_LOCAL = new THREE.Vector3(0, 1, 0);
-
-/**
- * Pure lift-coefficient curve (exported for unit testing).
- * Linear up to critical AoA, post-stall falloff to turbulent plateau, plus flap camber.
- */
-export function computeLiftCoefficient(
-  alphaRad: number,
-  flaps: number,
-): number {
-  const alphaDeg = THREE.MathUtils.radToDeg(alphaRad);
-  const absAlpha = Math.abs(alphaDeg);
-  let cl: number;
-  if (absAlpha < STALL_ALPHA) {
-    cl = CL_ALPHA * alphaRad;
-  } else if (absAlpha < STALL_ALPHA + 8) {
-    const t = (absAlpha - STALL_ALPHA) / 8;
-    cl = (CL_MAX - t * (CL_MAX - CL_RECOVER)) * Math.sign(alphaRad);
-  } else {
-    cl = CL_RECOVER * Math.sign(alphaRad);
-  }
-  cl += FLAP_CL * flaps;
-  return clamp(cl, -CL_MAX * 1.1, (CL_MAX + FLAP_CL * flaps) * 1.1);
-}
 
 /**
  * Reset the aircraft to a level spawn state.
@@ -207,13 +214,14 @@ export function resetFlight(
 
   // Start at the trim angle of attack, moving with the air mass.
   const q = 0.5 * Math.exp(-position.y / AIR_DENSITY_H) * speed * speed;
-  const pitch = parked ? 0 : GRAVITY / q / CL_ALPHA;
+  const pitch = parked ? 0 : alphaForLift(GRAVITY / (q * FORCE_K), 0);
   _euler.set(pitch, heading, 0, "YXZ");
   flight.quaternion.setFromEuler(_euler);
   syncRenderPose();
 
   flight.velocity.set(-Math.sin(heading), 0, -Math.cos(heading)).multiplyScalar(speed);
-  if (!parked) flight.velocity.add(wind);
+  resetTurbulence();
+  if (!parked) flight.velocity.add(steadyWind);
   flight.angularVelocity.set(0, 0, 0);
   flight.throttle = throttle;
   flight.targetThrottle = throttle;
@@ -253,7 +261,8 @@ function stepFlightSubstep(dt: number): void {
   _right.set(1, 0, 0).applyQuaternion(flight.quaternion);
 
   // --- Wind-relative air velocity (true airspeed vector) ---
-  stepWind(dt);
+  _airVel.copy(flight.velocity).sub(steadyWind);
+  stepWind(dt, Math.max(0, flight.altitude), _airVel.length());
   _airVel.copy(flight.velocity).sub(wind);
   const airSpeed = _airVel.length();
   flight.airspeed = airSpeed;
@@ -305,29 +314,27 @@ function stepFlightSubstep(dt: number): void {
   // --- Torques (body frame) ---
   const rates = flight.angularVelocity;
   const thrust =
-    flight.throttle *
-    THRUST_MAX *
-    Math.max(0.25, 1 - (airSpeed / THRUST_SPEED_DROP) * 0.7) *
-    Math.sqrt(rho);
-  const cl = computeLiftCoefficient(flight.alpha, flight.flaps);
-  const groundEffect =
-    flight.altitude < GROUND_EFFECT_SPAN && flight.altitude > -1
-      ? 1 - flight.altitude / GROUND_EFFECT_SPAN
-      : 0;
+    (propellerThrust(flight.throttle, airSpeed) * ENGINE_POWER_SCALE * rho) /
+    AIRCRAFT_MASS;
+  const flapDeg = flight.flaps * MAX_FLAP_DEG;
+  const wingHeight = Math.max(0, flight.altitude + WING_HEIGHT) / WING_SPAN;
+  const cl = liftCoefficient(flight.alpha, flapDeg) * groundLiftFactor(wingHeight);
+  const groundEffect = Math.max(0, 1 - wingHeight);
   const cd =
-    DRAG_K +
-    DRAG_INDUCED_K * cl * cl * (1 - groundEffect * 0.45) +
-    FLAP_CD * flight.flaps * flight.flaps +
-    GEAR_CD * flight.gear;
+    CD0_GEAR_DOWN -
+    GEAR_CD * (1 - flight.gear) +
+    dragDueToAlpha(flight.alpha) * (1 - groundEffect * GROUND_EFFECT_DRAG) +
+    dragDueToFlaps(flight.alpha, flapDeg) +
+    dragDueToSideslip(flight.beta);
 
   const bank = Math.atan2(-_right.y, _up.y); // + = right wing down
   const qSafe = Math.max(q, 300);
-  const clFlaps = FLAP_CL * flight.flaps;
+  const clPerG = GRAVITY / (qSafe * FORCE_K);
   // AoA that carries the weight here and now, plus a bank's extra lift.
   const alphaLevel = clamp(
-    (GRAVITY / qSafe / Math.max(0.5, Math.cos(bank)) - clFlaps) / CL_ALPHA,
-    -0.08,
-    0.19,
+    alphaForLift(clPerG / Math.max(0.5, Math.cos(bank)), flapDeg),
+    -0.1,
+    0.22,
   );
 
   if (flight.grounded) {
@@ -342,9 +349,9 @@ function stepFlightSubstep(dt: number): void {
     if (flight.assist) {
       alphaMax = Math.min(
         ASSIST_ALPHA * DEG,
-        ((ASSIST_G * GRAVITY) / qSafe - clFlaps) / CL_ALPHA,
+        alphaForLift(ASSIST_G * clPerG, flapDeg),
       );
-      alphaMin = Math.max(alphaMin, (-0.6 * GRAVITY) / qSafe / CL_ALPHA);
+      alphaMin = Math.max(alphaMin, alphaForLift(-0.6 * clPerG, flapDeg));
       // Ease off as the nose approaches the attitude limits.
       elevator *= clamp(
         (ASSIST_PITCH - _forward.y * Math.sign(elevator)) / 0.25,
@@ -363,7 +370,7 @@ function stepFlightSubstep(dt: number): void {
     // itself.
     const trimSpeed = TRIM_SPEED - TRIM_SPEED_FLAPS * flight.flaps;
     const path = clamp(
-      (thrust - q * cd) / GRAVITY + (airSpeed - trimSpeed) * 0.012,
+      (thrust - q * FORCE_K * cd) / GRAVITY + (airSpeed - trimSpeed) * 0.012,
       -0.35,
       0.24,
     );
@@ -378,24 +385,36 @@ function stepFlightSubstep(dt: number): void {
       (alphaError * ALPHA_STIFFNESS +
         pitchError * PITCH_HOLD * handsOff * Math.max(0, _up.y)) *
         authority -
-      (rates.x - turnPitchRate) * PITCH_DAMPING;
+      (rates.x - turnPitchRate - gustRates.x) * PITCH_DAMPING;
 
     // Ailerons command roll rate. With assist the stick sets a bank angle, and
     // letting go levels the wings.
-    const rollRate = flight.assist
+    const maxRollRate = CL_AILERON * AILERON_MAX * ROLL_K * airSpeed;
+    const rollCommand = flight.assist
       ? clamp(
           (input.roll * ASSIST_BANK - bank) * 2.4,
-          -ASSIST_ROLL_RATE,
-          ASSIST_ROLL_RATE,
+          -Math.min(ASSIST_ROLL_RATE, maxRollRate),
+          Math.min(ASSIST_ROLL_RATE, maxRollRate),
         )
-      : input.roll * ROLL_RATE - (input.roll === 0 ? bank * 0.25 : 0);
+      : input.roll * maxRollRate - (input.roll === 0 ? bank * 0.25 : 0);
+    // Dihedral rolls the wings away from a sideslip; gusts roll them either way.
+    const rollRate =
+      rollCommand + CL_BETA * ROLL_K * airSpeed * flight.beta + gustRates.z;
     _torque.z =
       -(rollRate + rates.z) * ROLL_RESPONSE * INERTIA_ROLL * Math.min(1, authority * 1.2);
 
+    // Assist feeds in the rudder that cancels adverse yaw.
+    const aileron = flight.assist ? 0 : input.roll * AILERON_MAX;
+    const yawDamping =
+      (YAW_K * rho * airSpeed * WING_SPAN * -CN_R * YAW_DAMPER) / 4;
     _torque.y =
-      (-input.yaw * YAW_RATE - flight.beta * YAW_STABILITY) * authority -
-      rates.y * YAW_DAMPING +
-      rates.z * ADVERSE_YAW;
+      INERTIA_YAW *
+      (YAW_K *
+        q *
+        (-flight.beta * CN_BETA +
+          input.yaw * RUDDER_MAX * CN_RUDDER -
+          aileron * CN_AILERON) -
+        (rates.y - gustRates.y) * yawDamping);
 
     const torqueEffect = flight.throttle * flight.throttle * TORQUE_FACTOR;
     _torque.z += torqueEffect;
@@ -410,7 +429,7 @@ function stepFlightSubstep(dt: number): void {
 
   _force.addScaledVector(_forward, thrust);
 
-  const liftMag = q * cl * (1 + groundEffect * LIFT_GROUND_EFFECT);
+  const liftMag = q * FORCE_K * cl;
   if (airSpeed > 0.01) {
     _liftDir.copy(_up).addScaledVector(_vHat, -_up.dot(_vHat));
     if (_liftDir.lengthSq() > 1e-6) {
@@ -420,12 +439,10 @@ function stepFlightSubstep(dt: number): void {
   }
 
   if (airSpeed > 0.01) {
-    _force.addScaledVector(_vHat, -q * cd);
+    _force.addScaledVector(_vHat, -q * FORCE_K * cd);
   }
 
-  if (airSpeed > 0.01 && Math.abs(flight.beta) > 0.01) {
-    _force.addScaledVector(_right, -Math.sin(flight.beta) * q * 0.008);
-  }
+  _force.addScaledVector(_right, Math.sin(flight.beta) * q * FORCE_K * CY_BETA);
 
   // --- Fixed-timestep Rapier step ---
   stepBodyFixed(_force, _torque);
@@ -459,9 +476,8 @@ function stepFlightSubstep(dt: number): void {
   }
 
   // --- Telemetry ---
-  const absAlpha = Math.abs(THREE.MathUtils.radToDeg(flight.alpha));
   flight.gForce = clamp(liftMag / GRAVITY, -6, 9);
-  flight.stalling = !flight.grounded && absAlpha > STALL_ALPHA;
+  flight.stalling = !flight.grounded && flight.alpha > ALPHA_STALL;
 
   // --- Airframe stress ---
   const overG =

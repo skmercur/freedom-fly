@@ -105,20 +105,26 @@ export const OCCLUSION_MARGIN = 45;
 export const OCCLUSION_MIN_DIST = 450;
 
 // --- Propeller -----------------------------------------------------------
-/** Fallback triangle cut plane if an aircraft lacks a named PIVOT_Propeller. */
-export const PROP_CUT_X = -3.55;
-/** Prop rpm at idle throttle (engine "running" but stopped in the menu). */
+/** Prop rpm at idle throttle. */
 export const PROP_RPM_IDLE = 650;
 /** Prop rpm at full throttle (Cessna 210 redline is ~2700). */
 export const PROP_RPM_MAX = 2700;
 /** How quickly the engine spools toward its target rpm (per second). */
 export const PROP_RPM_SPOOL = 1.4;
-/** Rpm fraction (0..1 of max) at which the blades start dissolving… */
-export const PROP_BLUR_START = 0.3;
-/** …and the fraction at which the motion-blur disc reaches full strength. */
-export const PROP_BLUR_FULL = 0.85;
-/** Peak opacity of the motion-blur disc that stands in for the fast blades. */
-export const PROP_BLUR_DISC_OPACITY = 0.42;
+/** Exposure of the imaginary camera that smears the blades (seconds). */
+export const PROP_SHUTTER = 1 / 120;
+/**
+ * Largest visible turn per frame (radians). Three blades repeat every 120°, so
+ * a true step near or past 60° would look frozen or backwards on screen.
+ */
+export const PROP_MAX_STEP = 0.6;
+/** Smear angles (radians) between which solid blades give way to the blur. */
+export const PROP_BLUR_START = 0.06;
+export const PROP_BLUR_FULL = 0.35;
+/** Opacity of the blades themselves once the blur has taken over. */
+export const PROP_GHOST = 0.3;
+/** Blur opacity relative to true blade coverage, which is only ~8%. */
+export const PROP_BLUR_GAIN = 2;
 
 // --- Physics Fixed Timestep ----------------------------------------------
 /** Fixed Rapier physics timestep (60 Hz) for frame-rate independent simulation. */
@@ -129,20 +135,34 @@ export const PHYSICS_MAX_SUBSTEPS = 4;
 // --- Flight physics ------------------------------------------------------
 /** Gravitational acceleration (units/s²). */
 export const GRAVITY = 9.8;
-/** Static propeller thrust acceleration at full throttle (units/s²). */
-export const THRUST_MAX = 7;
-/** Airspeed at which propeller thrust has fallen to ~30% of static. */
-export const THRUST_SPEED_DROP = 180;
+/** Gross weight used with the JSBSim Cessna 182 data (kg). */
+export const AIRCRAFT_MASS = 1406;
+/** Sea-level air density (kg/m³). */
+export const AIR_DENSITY = 1.225;
+/**
+ * Engine power relative to the 182's 230 hp. 2.05 is about the 450 hp turbine
+ * conversions of the Cessna 210: enough to out-climb these mountains.
+ */
+export const ENGINE_POWER_SCALE = 2.05;
 /** Atmospheric scale height: air density falls off as e^(-alt / H). */
 export const AIR_DENSITY_H = 8500;
 
 // --- Wind ------------------------------------------------------------------
-/** Mean wind speed (units/s). The live wind wanders around this. */
-export const WIND_BASE_SPEED = 4;
-/** Peak extra speed the gust envelope can add on top of the mean. */
-export const WIND_GUST = 3.5;
-/** Amplitude of the gentle vertical turbulence component (units/s). */
-export const WIND_VERTICAL = 1.4;
+/**
+ * Selectable weather. `speed` is the mean wind 20 ft up and `gust` the largest
+ * discrete gust (m/s); `severity` picks the MIL-F-8785C turbulence curve aloft.
+ */
+export const WIND_LEVELS = {
+  calm: { speed: 0, gust: 0, severity: 0 },
+  light: { speed: 3, gust: 1.5, severity: 1 },
+  moderate: { speed: 6.5, gust: 4, severity: 3 },
+  strong: { speed: 11, gust: 7, severity: 4 },
+} as const;
+/** Reference height (20 ft) and surface roughness of the wind profile (m). */
+export const WIND_REFERENCE_HEIGHT = 6.1;
+export const WIND_ROUGHNESS = 0.046;
+/** Surface wind that holds the windsock straight out (m/s, about 15 kt). */
+export const WINDSOCK_FULL = 7.7;
 
 // --- Airframe stress -------------------------------------------------------
 export const G_LIMIT_POS = 4.4;
@@ -151,27 +171,18 @@ export const STRESS_RATE = 0.5;
 export const STRESS_RECOVER = 0.35;
 
 // --- Flaps & gear ----------------------------------------------------------
-export const FLAP_NOTCH_DEG = [0, 10, 25, 40] as const;
-export const FLAP_CL = 0.006;
-export const FLAP_CD = 0.0016;
+export const FLAP_NOTCH_DEG = [0, 10, 20, 30] as const;
 export const FLAP_SPEED = 0.35;
 export const FLAP_MAX_SPEED = 62;
 export const FLAP_OVERSPEED_STRESS = 0.25;
-export const GEAR_CD = 0.0003;
-
-// --- Wing: lift & drag coefficients --------------------------------------
-/** Lift slope per radian; level flight at 80 m/s needs about 3 degrees. */
-export const CL_ALPHA = 0.065;
-export const CL_MAX = 0.016;
-export const CL_RECOVER = 0.01;
-export const STALL_ALPHA = 14;
-/** Parasitic and induced drag: best glide ratio is about 8:1 near 55 m/s. */
-export const DRAG_K = 0.0006;
-export const DRAG_INDUCED_K = 6;
+/** Drag of the extended gear; the JSBSim data includes it in CD0. */
+export const GEAR_CD = 0.006;
 
 // --- Ground effect --------------------------------------------------------
-export const GROUND_EFFECT_SPAN = 11;
-export const LIFT_GROUND_EFFECT = 0.15;
+/** Height of the wing above the aircraft origin (m). */
+export const WING_HEIGHT = 0.95;
+/** Share of induced drag the ground cancels at touchdown. */
+export const GROUND_EFFECT_DRAG = 0.45;
 
 // --- Control laws ------------------------------------------------------------
 export const CONTROL_REF_Q = 2000;
@@ -187,21 +198,18 @@ export const TRIM_SPEED = 80;
 /** Trim speed falls by this much with full flaps (m/s). */
 export const TRIM_SPEED_FLAPS = 32;
 /** AoA at full stick in degrees: past the stall without assist. */
-export const ALPHA_FULL_UP = 18;
+export const ALPHA_FULL_UP = 20;
 export const ALPHA_FULL_DOWN = -5;
 /** Flight assist: AoA, load, bank and attitude it will not exceed. */
 export const ASSIST_ALPHA = 12;
 export const ASSIST_G = 3.6;
 export const ASSIST_BANK = 1.05;
 export const ASSIST_PITCH = 0.6;
-/** Peak roll rate at full stick (rad/s), and with assist. */
-export const ROLL_RATE = 2.1;
+/** Roll rate limit with assist (rad/s). */
 export const ASSIST_ROLL_RATE = 1.35;
 export const ROLL_RESPONSE = 5;
-export const YAW_RATE = 0.55;
-export const YAW_DAMPING = 1.3;
-export const YAW_STABILITY = 2.2;
-export const ADVERSE_YAW = 0.08;
+/** Yaw damper: multiplies the airframe's own damping, which lets it waggle. */
+export const YAW_DAMPER = 3;
 export const TORQUE_FACTOR = 0.02;
 export const THROTTLE_RESPONSE = 0.6;
 export const STALL_BUFFET = 0.6;

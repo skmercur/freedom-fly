@@ -7,7 +7,7 @@ import { FrontPage } from "./FrontPage";
 import { SettingsPanel } from "./SettingsPanel";
 import { HUD } from "./HUD";
 import { TouchControls } from "./TouchControls";
-import { Button, GlassPanel } from "./primitives";
+import { Button, FlightOptions, GlassPanel } from "./primitives";
 
 const CRASH_TEXT = {
   terrain: {
@@ -63,14 +63,17 @@ function PauseOverlay() {
   return (
     <motion.div
       key="paused"
-      className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-black/30 p-6"
+      className="pointer-events-auto absolute inset-0 flex overflow-y-auto bg-black/30 p-6"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
     >
-      <GlassPanel className="w-full max-w-xs p-8 text-center">
+      <GlassPanel className="m-auto w-full max-w-sm p-6 text-center sm:p-8">
         <h2 className="mb-6 text-3xl font-bold text-white">Paused</h2>
+        <div className="mb-5 flex flex-col gap-3">
+          <FlightOptions />
+        </div>
         <div className="flex flex-col gap-3">
           <Button onClick={resume}>Resume</Button>
           <Button variant="ghost" onClick={() => restart()}>

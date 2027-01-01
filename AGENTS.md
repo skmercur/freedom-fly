@@ -34,7 +34,7 @@ This section distinguishes **what is currently implemented in the repository** f
 | :--- | :--- | :--- |
 | **Rendering** | **Three.js 0.185.1** via **React Three Fiber 9.6.1** (`@react-three/fiber`, `@react-three/drei`), `WebGPURenderer` (`three/webgpu`) with automatic WebGL2 fallback. | **Three.js + TypeScript**, WebGPU-first (`WebGPURenderer`), WebGL2 fallback. Never rely on raw GLSL `ShaderMaterial` (incompatible with WebGPU); use standard PBR materials, vertex colors, procedural `CanvasTexture`, or Three.js Shading Language (TSL). |
 | **App Shell & Bundler** | **Next.js 16.2.10** (App Router, `output: "export"`, Turbopack), **pnpm**. | Keep Next.js 16 static export working for the current web app (`out/`). Use **Vite** if extracting a standalone engine, editor, or migrating away from Next.js. |
-| **Physics** | **`@dimforge/rapier3d-compat` 0.19.3** (WASM 6-DoF rigid body) + **`three-mesh-bvh` 0.9.11** (downward ground-probe raycasts) + custom TypeScript aerodynamics (`game/systems/flight.ts`). | **Rapier 3D** with a **fixed physics timestep** (migrate away from current variable `world.timestep = dt`). Maintain strict separation between physics simulation and rendering. Do not introduce duplicate physics engines. |
+| **Physics** | **`@dimforge/rapier3d-compat` 0.19.3** (WASM 6-DoF rigid body) + **`three-mesh-bvh` 0.9.11** (downward ground-probe raycasts) + custom TypeScript aerodynamics (`game/systems/flight.ts`) on JSBSim Cessna 182 data (`game/systems/c182.ts`). | **Rapier 3D** with a **fixed physics timestep** (migrate away from current variable `world.timestep = dt`). Maintain strict separation between physics simulation and rendering. Do not introduce duplicate physics engines. |
 | **Rust & WASM** | Only precompiled Rapier WASM (`@dimforge/rapier3d-compat`). **No custom Rust crates (`Cargo.toml`) exist yet.** | Introduce **Rust** (`wasm-bindgen` for browser WASM, native Rust for backend) when justified by heavy simulation, spatial queries, procedural terrain generation, or authoritative server logic. Minimize JS↔WASM boundary crossings and copies. |
 | **3D Asset Pipeline** | GLB models in `public/models/` compressed with `gltf-transform` (`EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp`), decoded by `GLTFLoader` + `MeshoptDecoder`. Raw sources in `assets/`. | **Blender** for all 3D authoring → **GLB/glTF 2.0** interchange supporting skeletal animation, morph targets, and PBR. Optimize with **Meshopt** (preferred for runtime decode speed) or **Draco** where appropriate, and **KTX2** (BasisU) / WebP for textures. |
 | **UI & State** | **React 19.2.4**, **Tailwind CSS 4**, **Framer Motion 12**, **Zustand 5** (`gameStore`, `settingsStore`). HUD updates via direct DOM refs in `requestAnimationFrame`. | TypeScript UI architecture. React is already established for menus, settings, and HUD overlays — keep it strictly decoupled from the 3D render loop and hot-path simulation state. |
@@ -184,7 +184,8 @@ freedom-fly/
 │   ├── entities/                # 3D world entities & model loaders
 │   │   ├── GltfModel.tsx        # Reusable GLTFLoader + MeshoptDecoder + auto-normalize
 │   │   ├── Aircraft.tsx         # Player aircraft + propeller extraction hookup
-│   │   ├── propeller.ts         # Geometric triangle-slice prop extractor + blur disc
+│   │   ├── propeller.ts         # Propeller spin, blade fade and analytic motion blur
+│   │   ├── windsock.ts          # Live windsock split out of the airfield mesh
 │   │   ├── Terrain.tsx          # Quadtree terrain: worker-built, pooled, geomorphed tiles
 │   │   ├── terrainMaterial.ts   # TSL terrain layers, baked light, cloud shadows
 │   │   ├── RiverWater.tsx       # River surface that follows the carved valley
@@ -195,6 +196,7 @@ freedom-fly/
 │   ├── effects/                 # Visual & camera effects
 │   │   ├── Environment.tsx      # Vertex-color SkyDome, additive SunRays sprite, tracking sun shadow light
 │   │   ├── Clouds.tsx           # Six-way-lit cloud atlas, one depth-sorted instanced draw
+│   │   ├── sunShadows.ts        # Three sun shadow maps: aircraft, near, far
 │   │   ├── atmosphere.ts        # Shared fog, cloud cover and cloud-shadow field
 │   │   ├── AircraftLights.tsx   # Navigation, strobe, beacon and landing lights
 │   │   ├── CrashBurst.tsx       # Pooled Three.Points debris burst on crash
@@ -217,7 +219,9 @@ freedom-fly/
 │   │   ├── devProbe.ts          # Development-only window.__ff inspection handle
 │   │   ├── terrain.ts           # Ground height queries + BVH collider registry
 │   │   ├── homeBase.ts          # Home airfield placement
-│   │   ├── wind.ts              # Deterministic multi-sine wind + gust + vertical turbulence field
+│   │   ├── wind.ts              # Selectable mean wind, height profile, and the air motion everything reads
+│   │   ├── turbulence.ts        # MIL-F-8785C turbulence and gusts (JSBSim port, LGPL-2.1+)
+│   │   ├── c182.ts              # JSBSim Cessna 182 aero tables and propeller
 │   │   ├── engine.ts            # Prop RPM spool, blade-to-disc crossfade, flight audio feed
 │   │   ├── input.ts             # Multi-source axis fusion bus (keyboard/gamepad/touch/mouse)
 │   │   └── gamepad.ts           # Poll-only Gamepad API reader with deadzone & flap edge-trigger
@@ -231,6 +235,7 @@ freedom-fly/
 ├── lib/                         # Shared framework-agnostic utilities & tunables
 │   ├── constants.ts             # Single source of truth for all simulation/world/camera tunables
 │   ├── audio.ts                 # Procedural Web Audio API synth (engine, wind, music, SFX)
+│   ├── options.ts               # Wind and light option lists, labels and cycling
 │   ├── math.ts                  # clamp, lerp, damp, randRange (note: randInt/weightedPick unused)
 │   └── storage.ts               # SSR-safe localStorage JSON helpers
 ├── stores/                      # Zustand stores (React-facing state only)
@@ -274,8 +279,8 @@ freedom-fly/
 
 ### Camera, Lighting & Shadows
 - **Camera frustum**: Keep `near >= 0.5` and `far <= 8000` (current `[0.5, 8000]`) to preserve depth-buffer precision and avoid Z-fighting on distant terrain and runway markings. Only call `camera.updateProjectionMatrix()` when `fov` changes above a threshold (`> 0.01`).
-- **Tight dynamic shadow frustum**: Follow the pattern in `Environment.tsx` — attach a single shadow-casting `DirectionalLight` (`2048×2048`, ortho bounds `±150`) that tracks the player aircraft rather than covering the entire world. Keep `shadow-bias` and `shadow-normalBias` tuned to prevent shadow acne and Peter-Panning.
-- **Shadow receiver/caster discipline**: Only nearby hero meshes (aircraft) cast shadows; terrain, runway, and landmarks receive shadows only (`castShadow = false`).
+- **Sun shadows** (`sunShadows.ts`): three maps with separate casters, combined with a minimum. `AIRCRAFT` (±8 m, aircraft only, also holds its ground shadow), `NEAR` (±140 m) and `FAR` (±720 m, redrawn every 5 frames). Tune bias, normal bias and filter radius in its `SPECS` table.
+- **Shadow casters opt in by layer**: call `castInto(mesh, ShadowLayer.NEAR, …)` instead of setting `castShadow`; a mesh with `castShadow` alone appears in no map. Terrain does not cast: its shading is baked per tile. Materials must fold baked light in through `receivedShadowNode`.
 
 ### Draw-Call Reduction, Instancing, LOD & Culling
 - **Instanced rendering**: Prefer `THREE.InstancedMesh` (or batched buffer geometry) for repeated scenery, foliage, cloud puffs, and props. (Current `Clouds.tsx` creates ~170–238 individual `THREE.Sprite` draw calls and is a top candidate for instancing.)
@@ -356,7 +361,7 @@ flowchart LR
 #### Currently Shipped Runtime Models (`public/models/`)
 | File | Size | Compression / Extensions | Meshes / Mats / Textures | Runtime Notes |
 | :--- | :---: | :--- | :---: | :--- |
-| `cessna.glb` | 0.25 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp` | 29 / 28 / 22 WebP | Compressed from `assets/airplane/cessna_210a_centurion.glb` (6.09 MB). Nose along `-X` (rotated `-90°` Y in runtime); prop sliced at `PROP_CUT_X = -3.55`. |
+| `cessna.glb` | 0.25 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp` | 29 / 28 / 22 WebP | Compressed from `assets/airplane/cessna_210a_centurion.glb` (6.09 MB). Nose along `-Z`. The propeller (`SM_Prop_Blades`, `SM_Prop_Spinner`, `SM_Prop_Blur` under `PIVOT_Propeller`) is built by `scripts/blender/propeller.py`. |
 | `airfield.glb` | 0.14 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 LODs, trim sheet | Built by `scripts/blender/airfield.py`. LOD0 is also the ground collider. |
 | `trees.glb` | 0.09 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 species × 2 LODs | Built by `scripts/blender/trees.py`, with the foliage and impostor atlases. |
 | `rocks.glb` | 0.04 MB | `EXT_meshopt_compression`, `KHR_mesh_quantization` | 3 shapes × 2 LODs | Built by `scripts/blender/trees.py`. |
@@ -388,7 +393,7 @@ pnpm dlx @gltf-transform/cli optimize input.glb public/models/output.glb \
 1. **Naming Conventions**
    - Static meshes: `SM_<Category>_<Name>` (e.g., `SM_Aircraft_Cessna210`, `SM_Env_Runway`)
    - Skeletal meshes: `SK_<Category>_<Name>`
-   - Moving sub-parts / pivots: `PIVOT_<Part>` (e.g., `PIVOT_Propeller`, `PIVOT_Aileron_L`, `PIVOT_Flap_R`) — **always separate moving parts in Blender** so new aircraft do not require runtime triangle-slicing hacks like `propeller.ts`.
+   - Moving sub-parts / pivots: `PIVOT_<Part>` (e.g., `PIVOT_Propeller`, `PIVOT_Aileron_L`, `PIVOT_Flap_R`) — **always separate moving parts in Blender** so they can be animated directly.
    - Collision proxies: `COL_<Name>` (low-poly convex or clean trimesh)
    - LOD meshes: `<Asset>_LOD0`, `<Asset>_LOD1`, `<Asset>_LOD2`
    - Materials: `M_<Asset>_<Surface>` (e.g., `M_Cessna_Fuselage`, `M_Terrain_Rock`)
@@ -449,7 +454,7 @@ Target a steady **60 FPS** baseline (**16.67 ms** frame budget) on mid-range des
 | **CPU Simulation + Physics + Raycasts** | **≤ 2.5 ms** | Rapier step + aero + BVH ground probes (currently 5–6 rays/frame). |
 | **CPU Scene & React/UI Overhead** | **≤ 1.5 ms** | Zero React renders during `flying`; direct DOM ref updates only. |
 | **GPU Render Time** | **≤ 10.0 ms** | Leave headroom for browser compositing and thermal throttling. |
-| **Draw Calls** | **≤ 170** | Measured 75–163 depending on the view. |
+| **Draw Calls** | **≤ 170** | Measured 61–149 depending on the view, shadow maps included. |
 | **Active Triangles** | **≤ 1.4M** visible | Measured 0.45–1.33M with 36–47k trees in view, at 61–76 FPS on the development machine. |
 | **Initial Model Payload** | **≤ 6 MB** total | About 0.5 MB of models and 3.7 MB of textures. |
 | **JS Heap Allocations in Loop** | **0 B / frame** target | Avoid GC pauses; reuse scratch math objects and typed arrays. |
@@ -578,6 +583,10 @@ All P0–P2 risks from the initial audit have been resolved:
 - **Procedural Web Audio Synthesizer & Input/Raycast Hygiene**: Upgraded `lib/audio.ts` (RPM-tracked sub-oscillator, multi-harmonic piston + prop blade-pass AM, stall buffet, overstress warning, ground roll, flap actuator), gated keyboard shortcuts in `useKeyboard.ts`, zeroed disconnected gamepad axes in `gamepad.ts`, removed duplicate ground raycast in `FlightRig.tsx`, pruned unused `@react-three/postprocessing`/`postprocessing` & dead helpers, and added Vitest + `scripts/validate-models.mjs`.
 
 ### Gameplay Rules
+- **Aerodynamics**: coefficients live in `c182.ts` exactly as JSBSim has them; rows marked `ext` are ours. Balance the feel in `lib/constants.ts` (mass, `ENGINE_POWER_SCALE`, assist limits), not in the tables. `c182.ts` and `turbulence.ts` carry third-party terms: keep `THIRD_PARTY_NOTICES.md` and the file headers in step.
+- **Wind**: `setWindLevel` picks the weather; randomness is seeded and restarts with each flight so tests repeat. Read `steadyWind` for instruments, `surfaceWind` for scenery, `deckWind` for clouds and `wind` only for aerodynamics.
+- **Propeller**: turns clockwise from the cockpit (negative about the model's +Z). The visible step is capped at `PROP_MAX_STEP`, because past 60° a frame three blades look reversed.
+- **Lights**: `settingsStore.lights` is `all`, `nav` or `off`. Switch lights by intensity, never by removing them: a change in light count recompiles every material.
 - **Spawning is synchronous**: `FlightRig` respawns inside the SIM stage when `flightId` changes. Never move it to a React effect: a frame can run first with the wreck still in place, and the game sticks on the crash screen.
 - **Front page**: phases `loading`, `menu` and `settings` show a demo flight, flown by the stick-free trim. The page is in the static HTML, so it must not wait for the engine.
 - **Flight assist** (`settingsStore.flightAssist`, default on) limits bank, angle of attack and load. `flight.ts` only sees the `flight.assist` flag.

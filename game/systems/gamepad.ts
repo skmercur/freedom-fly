@@ -1,5 +1,6 @@
 import { setGamepadAxes } from "@/game/systems/input";
 import { extendFlaps, retractFlaps, toggleGear } from "@/game/systems/flight";
+import { useSettingsStore } from "@/stores/settingsStore";
 
 /**
  * Gamepad flight controls, polled once per frame from the flight rig.
@@ -8,6 +9,7 @@ import { extendFlaps, retractFlaps, toggleGear } from "@/game/systems/flight";
  *   Right stick X   rudder
  *   Right trigger   throttle up · Left trigger  throttle down
  *   D-pad down/up   flaps down / up one notch (edge-triggered)
+ *   A / X / Y       gear / lights / wind
  */
 const DEADZONE = 0.15;
 
@@ -15,6 +17,8 @@ const dz = (v: number): number =>
   Math.abs(v) < DEADZONE ? 0 : (v - Math.sign(v) * DEADZONE) / (1 - DEADZONE);
 
 let prevGearButton = false;
+let prevLightsButton = false;
+let prevWindButton = false;
 let prevDpadDown = false;
 let prevDpadUp = false;
 let wasConnected = false;
@@ -51,6 +55,12 @@ export function pollGamepad(): void {
   const gearButton = pad.buttons[0]?.pressed ?? false;
   if (gearButton && !prevGearButton) toggleGear();
   prevGearButton = gearButton;
+  const lightsButton = pad.buttons[2]?.pressed ?? false;
+  if (lightsButton && !prevLightsButton) useSettingsStore.getState().cycleLights();
+  prevLightsButton = lightsButton;
+  const windButton = pad.buttons[3]?.pressed ?? false;
+  if (windButton && !prevWindButton) useSettingsStore.getState().cycleWind();
+  prevWindButton = windButton;
   if (dpadDown && !prevDpadDown) extendFlaps();
   if (dpadUp && !prevDpadUp) retractFlaps();
   prevDpadDown = dpadDown;

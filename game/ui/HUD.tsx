@@ -3,10 +3,12 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { flight } from "@/game/systems/flight";
-import { wind } from "@/game/systems/wind";
+import { steadyWind } from "@/game/systems/wind";
 import { homeBase } from "@/game/systems/homeBase";
 import { cullingStats } from "@/game/systems/culling";
 import { FLAP_NOTCH_DEG } from "@/lib/constants";
+import { LIGHT_LABELS, WIND_LABELS } from "@/lib/options";
+import { useSettingsStore } from "@/stores/settingsStore";
 
 /** World units are ~metres; convert for aviation-style instruments. */
 const MS_TO_KT = 1.94384;
@@ -52,6 +54,8 @@ export function HUD() {
   const gearRef = useRef<HTMLSpanElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
   const windSpeedRef = useRef<HTMLSpanElement>(null);
+  const windLevelRef = useRef<HTMLSpanElement>(null);
+  const lightsRef = useRef<HTMLSpanElement>(null);
   const windArrowRef = useRef<HTMLSpanElement>(null);
   const stallRef = useRef<HTMLDivElement>(null);
   const stressRef = useRef<HTMLDivElement>(null);
@@ -100,14 +104,19 @@ export function HUD() {
       if (gearRef.current)
         gearRef.current.textContent =
           flight.gear > 0.95 ? "DN" : flight.gear < 0.05 ? "UP" : "TR";
+      const settings = useSettingsStore.getState();
+      if (windLevelRef.current)
+        windLevelRef.current.textContent = WIND_LABELS[settings.windLevel];
+      if (lightsRef.current)
+        lightsRef.current.textContent = LIGHT_LABELS[settings.lights];
       if (windSpeedRef.current)
         windSpeedRef.current.textContent = Math.round(
-          wind.length() * MS_TO_KT,
+          steadyWind.length() * MS_TO_KT,
         ).toString();
       if (windArrowRef.current) {
         _fwd.set(0, 0, -1).applyQuaternion(flight.renderQuaternion);
         const heading = Math.atan2(-_fwd.x, -_fwd.z);
-        const windTo = Math.atan2(-wind.x, -wind.z);
+        const windTo = Math.atan2(-steadyWind.x, -steadyWind.z);
         windArrowRef.current.style.transform = `rotate(${windTo - heading}rad)`;
       }
       if (vsRef.current)
@@ -159,7 +168,7 @@ export function HUD() {
           <span ref={timeRef}>0:00</span>
         </div>
         <div className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/85">
-          Wind
+          Wind <span ref={windLevelRef} className="normal-case tracking-normal" />
         </div>
         <div className="font-mono text-sm font-bold tabular-nums text-white/75 drop-shadow">
           <span
@@ -193,6 +202,7 @@ export function HUD() {
 
       {/* Bottom-right: gear + flaps + altitude */}
       <div className="absolute bottom-6 right-6 flex items-end gap-6">
+        <Gauge label="Lights" unit="" valueRef={lightsRef} align="right" />
         <Gauge label="Gear" unit="" valueRef={gearRef} align="right" />
         <Gauge label="Flaps" unit="°" valueRef={flapsRef} align="right" />
         <Gauge label="Climb" unit="fpm" valueRef={vsRef} align="right" />

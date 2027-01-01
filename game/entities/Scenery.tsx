@@ -16,6 +16,7 @@ import {
   worldCuller,
   type OcclusionState,
 } from "@/game/systems/culling";
+import { castInto, ShadowLayer } from "@/game/effects/sunShadows";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import {
   ROCK_STRIDE,
@@ -32,6 +33,7 @@ import {
   ROCK_LOD1_DIST,
   ROCKS_MODEL_URL,
   SCENERY_CELL_SIZE,
+  SUN_DIRECTION,
   TERRAIN_ALBEDO_URL,
   TERRAIN_NORMAL_URL,
   TREE_FAR_DIST,
@@ -71,6 +73,10 @@ interface Batch {
   info: THREE.InstancedBufferAttribute | null;
   count: number;
 }
+
+/** Ground covered by the shadow of a 27 m tree, away from the sun (metres). */
+const SHADOW_REACH_X = (27 * SUN_DIRECTION[0]) / SUN_DIRECTION[1];
+const SHADOW_REACH_Z = (27 * SUN_DIRECTION[2]) / SUN_DIRECTION[1];
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -184,6 +190,7 @@ function ForestField() {
     const impostors = new THREE.Mesh(impGeo, impostorMat);
     impostors.frustumCulled = false;
     impostors.receiveShadow = true;
+    castInto(impostors, ShadowLayer.FAR);
     root.add(impostors);
 
     // --- Near meshes ------------------------------------------------------------
@@ -191,7 +198,7 @@ function ForestField() {
       geometry: THREE.BufferGeometry,
       material: THREE.Material,
       max: number,
-      shadow: boolean,
+      castLayers: readonly number[],
       withInfo: boolean,
     ): Batch => {
       let info: THREE.InstancedBufferAttribute | null = null;
@@ -203,7 +210,7 @@ function ForestField() {
       const mesh = new THREE.InstancedMesh(geometry, material, max);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
-      mesh.castShadow = shadow;
+      castInto(mesh, ...castLayers);
       mesh.receiveShadow = true;
       mesh.count = 0;
       mesh.visible = false;
@@ -216,7 +223,8 @@ function ForestField() {
           geometryOf(treesGltf.scene, `SM_${s}_LOD${lod}`),
           foliageMat,
           MAX_NEAR,
-          lod === 0,
+          // Full-detail trees all stand inside the near map.
+          lod === 0 ? [ShadowLayer.NEAR] : [ShadowLayer.NEAR, ShadowLayer.FAR],
           true,
         ),
       ),
@@ -227,7 +235,7 @@ function ForestField() {
           geometryOf(rocksGltf.scene, `SM_Rock${v}_LOD${lod}`),
           rockMat,
           MAX_NEAR,
-          lod === 0,
+          [ShadowLayer.NEAR, ShadowLayer.FAR],
           false,
         ),
       ),
@@ -320,9 +328,10 @@ function ForestField() {
         if (
           !worldCuller.testBox(
             cell,
-            x0,
+            // Trees just out of view still throw shadows into it.
+            x0 - SHADOW_REACH_X,
             data.minY - 2,
-            z0,
+            z0 - SHADOW_REACH_Z,
             x0 + S,
             data.maxY + 27,
             z0 + S,

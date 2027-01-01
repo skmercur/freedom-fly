@@ -10,6 +10,8 @@ import { addGroundCollider, removeGroundCollider } from "@/game/systems/terrain"
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { worldCuller, VisibilityResult } from "@/game/systems/culling";
+import { createWindsock } from "@/game/entities/windsock";
+import { castInto, ShadowLayer } from "@/game/effects/sunShadows";
 import {
   createBuildingMaterial,
   createTarmacMaterial,
@@ -87,7 +89,7 @@ function RunwayModel() {
         const tarmac = named?.name.startsWith("Tarmac") ?? false;
         m.material = tarmac ? tarmacMat : buildingMat;
         m.receiveShadow = true;
-        m.castShadow = !tarmac && i < 2;
+        if (!tarmac && i < 2) castInto(m, ShadowLayer.NEAR, ShadowLayer.FAR);
       });
       lod.addLevel(tier, dist);
       return tier;
@@ -95,9 +97,10 @@ function RunwayModel() {
 
     h.add(wrapper);
     wrapper.updateMatrixWorld(true);
+    const windsock = createWindsock(wrapper, tiers);
     addGroundCollider(tiers[0]);
 
-    const unsub = registerFrameTask(FrameStage.WORLD, (state) => {
+    const unsub = registerFrameTask(FrameStage.WORLD, (state, dt) => {
       const vis = worldCuller.testSphere(
         homeBase.x + 20,
         homeBase.ground + 12,
@@ -106,12 +109,15 @@ function RunwayModel() {
         true,
       );
       wrapper.visible = vis === VisibilityResult.VISIBLE;
-      if (wrapper.visible) lod.update(state.camera);
+      if (!wrapper.visible) return;
+      lod.update(state.camera);
+      windsock?.update(dt);
     });
 
     return () => {
       unsub();
       removeGroundCollider(tiers[0], true);
+      windsock?.dispose();
       h.remove(wrapper);
       buildingMat.dispose();
       tarmacMat.dispose();

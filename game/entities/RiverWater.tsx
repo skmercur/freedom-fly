@@ -21,7 +21,7 @@ import {
   vec2,
   vec3,
 } from "three/tsl";
-import { cloudShadow } from "@/game/effects/atmosphere";
+import { cloudShadow, groundWind } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
 import {
   getRiverCenterX,
@@ -89,7 +89,8 @@ function createWaterMaterial(): MeshPhysicalNodeMaterial {
       .mul(0.14)
       .add(b.gr.sub(0.5).mul(0.16))
       .add(c.ar.sub(0.5).mul(0.11))
-      .mul(fade);
+      .mul(fade)
+      .mul(groundWind.length().mul(0.07).add(0.75));
     return normalize(
       normalize(vec3(slope.x, 1, slope.y)).transformDirection(cameraViewMatrix),
     );

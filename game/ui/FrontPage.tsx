@@ -55,7 +55,8 @@ const CONTROLS: readonly (readonly [string, string])[] = [
   ["1 2 3 4", "Idle, 50, 75, 100%"],
   ["F G", "Flaps down, up"],
   ["U", "Landing gear"],
-  ["L", "Landing lights"],
+  ["L", "Lights: all, nav, off"],
+  ["V", "Wind strength"],
   ["Right mouse", "Look around"],
   ["Esc", "Pause"],
 ];

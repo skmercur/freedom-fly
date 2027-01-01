@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { setStickAxis, setThrottleTarget } from "@/game/systems/input";
 import { extendFlaps, flight, toggleGear } from "@/game/systems/flight";
 import { useGameStore } from "@/stores/gameStore";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { FLAP_NOTCH_DEG } from "@/lib/constants";
 
 const STICK_RADIUS = 56; // px of knob travel
@@ -78,10 +79,12 @@ function cycleFlaps(): void {
 
 function ActionButtons() {
   const pause = useGameStore((s) => s.pause);
+  const cycleLights = useSettingsStore((s) => s.cycleLights);
   const actions = [
     ["Pause", pause],
     ["Flaps", cycleFlaps],
     ["Gear", toggleGear],
+    ["Lights", cycleLights],
   ] as const;
   return (
     <div className="pointer-events-auto absolute bottom-24 right-24 flex flex-col gap-2">

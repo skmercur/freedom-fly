@@ -15,11 +15,13 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 
 ## Features
 
-- **Real-time 6-DoF flight physics** — the aircraft is a [Rapier](https://github.com/dimforge/rapier) rigid body (WASM) with a custom aerodynamic model on top: angle-of-attack lift with true stalls, parasitic + induced drag, prop thrust that fades with airspeed and altitude, wind, ground effect, adverse yaw, engine torque, gyroscopic inertia, integrated per frame.
+- **Real-time 6-DoF flight physics** — the aircraft is a [Rapier](https://github.com/dimforge/rapier) rigid body (WASM) flown with the Cessna 182 lift, drag, flap, stall, control and propeller tables from [JSBSim](https://github.com/JSBSim-Team/jsbsim), plus ground effect, adverse yaw, engine torque and gyroscopic inertia. Engine power is raised to about 470 hp so it can climb these mountains.
 - **Endless procedural world** — mountains, a river valley, forests and clouds are generated around you in web workers, with no edge to reach.
 - **Runway or air start** — take off from the home airfield, or begin above the river. The HUD points back to the airfield from anywhere.
 - **Flight assist** — on by default: levels the wings when you let go and prevents stalls and overloads. Switch it off in Settings for loops and rolls.
 - **Land anywhere flat enough** — gear down, gently, wings level. Hard or steep contact, trees, the river and a belly landing each end the flight.
+- **Wind you can choose** — calm, light, moderate or strong. Wind grows with height, with gusts and MIL-F-8785C turbulence ported from JSBSim. The windsock, trees, river and clouds follow it.
+- **Aircraft lights** — navigation lights, strobes, beacon and landing lights, switchable to navigation only or fully off.
 - **Dynamic sky** — drifting cumulus cloud field, speed-driven FOV, crash camera shake.
 - **Multi-input controls** — keyboard, gamepad, and touch (on-screen stick + throttle rail) all blended into a single shared input bus.
 - **Responsive UI** — animated menus, live flight instruments (airspeed, altitude, throttle, flight time), stall warning and ground-roll hint.
@@ -63,11 +65,12 @@ Then open [http://localhost:3000](http://localhost:3000).
 | **1 – 4**        | Throttle presets (0/50/75/100%) |
 | **F / G**        | Flaps down / up one notch    |
 | **U**            | Landing gear up / down       |
-| **L**            | Landing lights               |
+| **L**            | Lights: all, navigation only, off |
+| **V**            | Wind: calm, light, moderate, strong |
 | **Mouse**        | Steer (aim to fly); RMB drag = free-look |
 | **Esc**          | Pause / resume               |
-| **Gamepad**      | Left stick = pitch/roll, triggers = throttle, D-pad = flaps, A = gear |
-| **Touch**        | Left thumb-stick = roll/pitch, right rail = throttle, buttons for gear, flaps and pause |
+| **Gamepad**      | Left stick = pitch/roll, triggers = throttle, D-pad = flaps, A = gear, X = lights, Y = wind |
+| **Touch**        | Left thumb-stick = roll/pitch, right rail = throttle, buttons for gear, flaps, lights and pause |
 
 Keep your angle of attack in check — pull too hard or fly too slow and the wing **stalls** (you'll feel the buffet). Turns are flown by banking: the lift vector tilts and the nose comes around. Touch down gently, wings level, and you can **land** and take off again.
 
@@ -103,7 +106,7 @@ Everything is tuned from a single file: [`lib/constants.ts`](lib/constants.ts).
 
 ```ts
 // A stronger engine:
-export const THRUST_MAX = 10;
+export const ENGINE_POWER_SCALE = 3;
 
 // Steeper assisted turns (radians):
 export const ASSIST_BANK = 1.2;
@@ -147,6 +150,8 @@ Please keep new tunables in `lib/constants.ts` and avoid adding heavy new depend
 This project is open-source. See the [LICENSE](LICENSE) file for details.
 If no LICENSE file is present yet, it is released under the **MIT License** — feel free to use, fork, and remix.
 
+Parts that come from JSBSim keep their own terms: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Author
 
 - **Sofiane KHOUDOUR** — [https://github.com/skmercur/](https://github.com/skmercur/)
@@ -155,5 +160,6 @@ If no LICENSE file is present yet, it is released under the **MIT License** — 
 
 - Built with [Next.js](https://nextjs.org), [Three.js](https://threejs.org) and [React Three Fiber](https://docs.pmnd.rs/react-three-fiber).
 - Terrain, bark and airfield textures are made from [Poly Haven](https://polyhaven.com) materials (CC0).
+- Aerodynamic data, propeller data and the turbulence model come from [JSBSim](https://github.com/JSBSim-Team/jsbsim).
 - The aircraft model ships under its own license.
 - Inspired by every free-flight sim that ever let you "just fly."

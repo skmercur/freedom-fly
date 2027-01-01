@@ -3,6 +3,13 @@
 import { motion } from "framer-motion";
 import type { ReactNode } from "react";
 import { audio } from "@/lib/audio";
+import {
+  LIGHT_LABELS,
+  LIGHT_MODES,
+  WIND_LABELS,
+  WIND_ORDER,
+} from "@/lib/options";
+import { useSettingsStore } from "@/stores/settingsStore";
 
 /** Frosted-glass container used by every menu panel. */
 export function GlassPanel({
@@ -18,6 +25,70 @@ export function GlassPanel({
     >
       {children}
     </div>
+  );
+}
+
+/** A labelled row of mutually exclusive choices. */
+export function Choice<T extends string>({
+  label,
+  options,
+  labels,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly T[];
+  labels: Record<T, string>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="rounded-2xl bg-white/5 px-4 py-3">
+      <div className="mb-2 text-left font-medium text-white/85">{label}</div>
+      <div role="group" aria-label={label} className="flex gap-1">
+        {options.map((o) => (
+          <button
+            key={o}
+            type="button"
+            aria-pressed={o === value}
+            onClick={() => onChange(o)}
+            className={`min-h-9 flex-1 rounded-lg px-1 text-sm font-medium transition-colors ${
+              o === value
+                ? "bg-teal-400 text-slate-900"
+                : "bg-white/10 text-white/85 hover:bg-white/20"
+            }`}
+          >
+            {labels[o]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Wind and light switches, shown in the settings and while paused. */
+export function FlightOptions() {
+  const windLevel = useSettingsStore((s) => s.windLevel);
+  const lights = useSettingsStore((s) => s.lights);
+  const setWindLevel = useSettingsStore((s) => s.setWindLevel);
+  const setLights = useSettingsStore((s) => s.setLights);
+  return (
+    <>
+      <Choice
+        label="Wind"
+        options={WIND_ORDER}
+        labels={WIND_LABELS}
+        value={windLevel}
+        onChange={setWindLevel}
+      />
+      <Choice
+        label="Aircraft lights"
+        options={LIGHT_MODES}
+        labels={LIGHT_LABELS}
+        value={lights}
+        onChange={setLights}
+      />
+    </>
   );
 }
 

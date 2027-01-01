@@ -20,5 +20,11 @@ export type CrashReason =
   | "gear"
   | "overstress";
 
+/** How much the air moves. */
+export type WindLevel = "calm" | "light" | "moderate" | "strong";
+
+/** Aircraft lights: everything, position lights only, or dark. */
+export type LightMode = "all" | "nav" | "off";
+
 /** Where a flight begins. */
 export type SpawnPoint = "runway" | "air";

@@ -1,6 +1,13 @@
 import { create } from "zustand";
 import { loadJSON, saveJSON } from "@/lib/storage";
 import { setMouseAxes } from "@/game/systems/input";
+import {
+  LIGHT_MODES,
+  nextLightMode,
+  nextWindLevel,
+  WIND_ORDER,
+} from "@/lib/options";
+import type { LightMode, WindLevel } from "@/types/game";
 
 const KEY = "freedom-fly:settings";
 
@@ -11,6 +18,8 @@ interface PersistedSettings {
   mouseSteering: boolean;
   /** Limit bank, angle of attack and load so the aircraft forgives mistakes. */
   flightAssist: boolean;
+  windLevel: WindLevel;
+  lights: LightMode;
   volume: number;
 }
 
@@ -19,6 +28,8 @@ const DEFAULTS: PersistedSettings = {
   musicEnabled: true,
   mouseSteering: true,
   flightAssist: true,
+  windLevel: "light",
+  lights: "all",
   volume: 0.7,
 };
 
@@ -27,16 +38,27 @@ interface SettingsState extends PersistedSettings {
   toggleMusic: () => void;
   toggleMouseSteering: () => void;
   toggleFlightAssist: () => void;
+  setWindLevel: (level: WindLevel) => void;
+  cycleWind: () => void;
+  setLights: (mode: LightMode) => void;
+  cycleLights: () => void;
   setVolume: (v: number) => void;
 }
 
 const persist = (s: PersistedSettings) => saveJSON(KEY, s);
 
+/** Saved settings, with any option this version does not know put back to default. */
+function loadSettings(): PersistedSettings {
+  const s = { ...DEFAULTS, ...loadJSON<Partial<PersistedSettings>>(KEY, DEFAULTS) };
+  if (!WIND_ORDER.includes(s.windLevel)) s.windLevel = DEFAULTS.windLevel;
+  if (!LIGHT_MODES.includes(s.lights)) s.lights = DEFAULTS.lights;
+  return s;
+}
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   // Merge over defaults so settings saved by older versions (missing newer
   // keys) still hydrate completely.
-  ...DEFAULTS,
-  ...loadJSON<Partial<PersistedSettings>>(KEY, DEFAULTS),
+  ...loadSettings(),
 
   toggleSound: () => {
     const soundEnabled = !get().soundEnabled;
@@ -63,6 +85,20 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ flightAssist });
     persist({ ...get(), flightAssist });
   },
+
+  setWindLevel: (windLevel) => {
+    set({ windLevel });
+    persist({ ...get(), windLevel });
+  },
+
+  cycleWind: () => get().setWindLevel(nextWindLevel(get().windLevel)),
+
+  setLights: (lights) => {
+    set({ lights });
+    persist({ ...get(), lights });
+  },
+
+  cycleLights: () => get().setLights(nextLightMode(get().lights)),
 
   setVolume: (v) => {
     const volume = Math.max(0, Math.min(1, v));

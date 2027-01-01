@@ -1,35 +1,92 @@
 import * as THREE from "three";
-import { WIND_BASE_SPEED, WIND_GUST, WIND_VERTICAL } from "@/lib/constants";
+import {
+  CLOUD_BASE,
+  WIND_LEVELS,
+  WIND_REFERENCE_HEIGHT,
+  WIND_ROUGHNESS,
+} from "@/lib/constants";
+import { WING_SPAN } from "@/game/systems/c182";
+import {
+  resetTurbulence,
+  stepGust,
+  stepTurbulence,
+  turbulence,
+} from "@/game/systems/turbulence";
+import type { WindLevel } from "@/types/game";
 
 /**
- * Live wind field, stepped once per physics frame.
+ * Live wind field, stepped once per physics substep.
  *
- * The direction wanders slowly (minutes-scale sines), the speed breathes
- * around its mean, and a product-of-sines gust envelope adds irregular
- * bursts on top — smooth but never periodic-feeling, with no RNG needed.
- * A small vertical component provides gentle turbulence. The aero model
- * subtracts this from ground velocity to get true airspeed, and the clouds
- * drift with it, so what you feel matches what you see.
+ * Mean wind grows with height through the boundary layer and wanders slowly in
+ * direction. Gusts and turbulence after MIL-F-8785C ride on top (see
+ * turbulence.ts). The aero model subtracts `wind` from ground velocity, and the
+ * clouds, trees and windsock read the same field, so what you see is what you
+ * feel.
  */
-export const wind = new THREE.Vector3(0, 0, -WIND_BASE_SPEED);
+/** Total air motion at the aircraft, turbulence included (m/s). */
+export const wind = new THREE.Vector3();
+/** Mean wind plus gust at the aircraft: what the HUD reports (m/s). */
+export const steadyWind = new THREE.Vector3();
+/** Mean wind plus gust near the ground: windsock and trees (m/s). */
+export const surfaceWind = new THREE.Vector3();
+/** Mean wind at the cloud deck (m/s). */
+export const deckWind = new THREE.Vector3();
+/** Turbulent rotation of the air in body axes [pitch, yaw, roll] (rad/s). */
+export const gustRates = new THREE.Vector3();
 
+let level: WindLevel = "light";
 let t = 0;
 
-export function stepWind(dt: number): void {
+export function setWindLevel(next: WindLevel): void {
+  level = next;
+}
+
+export function windLevel(): WindLevel {
+  return level;
+}
+
+/** Log-law boundary layer: 1 at the 20 ft reference height. */
+export function windProfile(height: number): number {
+  const h = Math.min(305, Math.max(WIND_REFERENCE_HEIGHT / 2, height));
+  return (
+    Math.log(h / WIND_ROUGHNESS) /
+    Math.log(WIND_REFERENCE_HEIGHT / WIND_ROUGHNESS)
+  );
+}
+
+/**
+ * @param height    height above ground (m)
+ * @param airspeed  airspeed without turbulence (m/s)
+ */
+export function stepWind(dt: number, height: number, airspeed: number): void {
   t += dt;
-  // Blows up the valley (-Z) and wanders ±~45° over a few minutes, so the home
+  const { speed, gust, severity } = WIND_LEVELS[level];
+  // Blows up the valley (-Z) and wanders ±45° over a few minutes, so the home
   // runway gets a headwind for take-off and only a light crosswind.
   const dir =
     -Math.PI / 2 + 0.5 * Math.sin(t * 0.021) + 0.3 * Math.sin(t * 0.0057 + 2.1);
-  // Two incommensurate envelopes multiplied = irregular gust bursts.
-  const gust =
-    WIND_GUST *
-    (0.5 + 0.5 * Math.sin(t * 0.31)) *
-    (0.5 + 0.5 * Math.sin(t * 0.113 + 4.0));
-  const speed = WIND_BASE_SPEED * (1 + 0.3 * Math.sin(t * 0.043 + 1.0)) + gust;
+  const dx = Math.cos(dir);
+  const dz = Math.sin(dir);
+  const mean = speed * (1 + 0.15 * Math.sin(t * 0.043 + 1));
+  const burst = stepGust(dt, gust);
+
+  const here = mean * windProfile(height) + burst;
+  steadyWind.set(dx * here, 0, dz * here);
+  const surface = mean + burst;
+  surfaceWind.set(dx * surface, 0, dz * surface);
+  const deck = mean * windProfile(CLOUD_BASE);
+  deckWind.set(dx * deck, 0, dz * deck);
+
+  if (speed === 0) {
+    resetTurbulence();
+  } else {
+    stepTurbulence(dt, height, airspeed, WING_SPAN, mean, severity);
+  }
+  const { u, v, w } = turbulence;
   wind.set(
-    Math.cos(dir) * speed,
-    WIND_VERTICAL * Math.sin(t * 0.17) * Math.sin(t * 0.071 + 1.3),
-    Math.sin(dir) * speed,
+    steadyWind.x + dx * u - dz * v,
+    w,
+    steadyWind.z + dz * u + dx * v,
   );
+  gustRates.set(turbulence.q, turbulence.r, turbulence.p);
 }
