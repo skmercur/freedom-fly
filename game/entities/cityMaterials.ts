@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import { MeshStandardNodeMaterial, type Node } from "three/webgpu";
 import {
-  attribute, clamp, float, Fn, fract, int, max, mix, normalGeometry, positionWorld, smoothstep,
-  step, texture, uv, varying, vec2, vec3, vec4,
+  abs, attribute, clamp, float, Fn, fract, fwidth, If, int, length, max, mix, sin, normalGeometry, positionWorld, smoothstep,
+  step, texture, time, uv, varying, vec2, vec3, vec4,
 } from "three/tsl";
 import { cloudShadow } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
+import { Paint } from "@/game/systems/cityBuilder";
 
 const STREET = 5;
 const ROOF = 6;
@@ -17,12 +18,62 @@ function underClouds(mat: MeshStandardNodeMaterial): void {
 }
 
 /**
+ * Fields, stands and arcades of structureBuilder.ts: `at` is in metres, lanes or
+ * seats, whatever the paint counts in, and `half` the size of a field.
+ */
+const paintedSurface = Fn(([at, paint, tint, half, worn]: [Node<"vec2">, Node<"float">, Node<"vec3">, Node<"vec2">, Node<"float">]) => {
+  const px = max(fwidth(at.x), fwidth(at.y)).toVar();
+  const col = tint.toVar();
+  /** A line `w` wide at distance `d`, fainter where it is thinner than a pixel. */
+  const line = (d: Node<"float">, w: number) =>
+    clamp(max(float(w), px).mul(0.5).sub(abs(d)).div(px).add(0.5), 0, 1).mul(clamp(float(w * 1.6).div(px), 0, 1));
+  const a = abs(at).toVar();
+  const edge = half.sub(0.6).toVar();
+  const within = (x: Node<"float">, z: Node<"float">) => step(a.x, x).mul(step(a.y, z));
+  const frame = max(line(a.x.sub(edge.x), 0.16).mul(step(a.y, edge.y)), line(a.y.sub(edge.y), 0.16).mul(step(a.x, edge.x)));
+
+  If(paint.greaterThan(Paint.FOOTBALL - 0.5).and(paint.lessThan(Paint.FOOTBALL + 0.5)), () => {
+    // Mown in stripes, worn in front of the goals.
+    const mown = step(0.5, fract(at.x.div(11))).mul(0.16).add(0.92);
+    const bare = smoothstep(9, 2, length(vec2(a.x.sub(edge.x.sub(4)), at.y)));
+    col.assign(mix(col.mul(mown).mul(worn.mul(0.5).add(0.75)), vec3(0.3, 0.24, 0.14), bare.mul(0.45)));
+    const box = (depth: number, wide: number) => max(
+      line(a.x.sub(edge.x.sub(depth)), 0.16).mul(step(a.y, wide)),
+      line(a.y.sub(wide), 0.16).mul(step(edge.x.sub(depth), a.x)).mul(step(a.x, edge.x)),
+    );
+    const marks = max(max(frame, max(line(at.x, 0.16).mul(step(a.y, edge.y)), line(length(at).sub(9.15), 0.16))), max(box(16.5, 20.2), box(5.5, 9.2)));
+    col.assign(mix(col, vec3(0.85), marks.mul(0.85)));
+  }).ElseIf(paint.greaterThan(Paint.COURT - 0.5).and(paint.lessThan(Paint.COURT + 0.5)), () => {
+    col.assign(mix(col, col.mul(0.72), within(edge.x, edge.y).oneMinus()));
+    col.assign(mix(col, vec3(0.85), max(frame, line(at.x, 0.1).mul(step(a.y, edge.y))).mul(0.85)));
+  }).ElseIf(paint.greaterThan(Paint.TRACK - 0.5).and(paint.lessThan(Paint.TRACK + 0.5)), () => {
+    col.assign(mix(col.mul(worn.mul(0.3).add(0.85)), vec3(0.85), line(abs(fract(at.x).sub(0.5)).sub(0.5), 0.06).mul(0.8)));
+  }).ElseIf(paint.greaterThan(Paint.SEATS - 0.5).and(paint.lessThan(Paint.SEATS + 0.5)), () => {
+    const row = mix(float(0.78), step(0.38, fract(at.y)).mul(0.5).add(0.5), smoothstep(0.9, 0.3, px));
+    const aisle = smoothstep(0.06, 0.03, abs(fract(at.x).sub(0.5)));
+    col.assign(mix(col.mul(row), vec3(0.45, 0.44, 0.42).mul(row), aisle));
+  }).ElseIf(paint.greaterThan(Paint.ARCHES - 0.5).and(paint.lessThan(Paint.ARCHES + 0.5)), () => {
+    // Openings with round tops, one storey of them every four metres.
+    const u = fract(at.x).sub(0.5).mul(3.4);
+    const v = fract(at.y.sub(1).div(4)).mul(4);
+    const arch = length(vec2(u, max(v.sub(2.1), 0))).sub(0.85);
+    const open = clamp(arch.negate().div(max(px.mul(1.5), 0.02)).add(0.5), 0, 1).mul(step(0.5, v)).mul(step(1, at.y));
+    col.assign(mix(col, col.mul(vec3(0.16, 0.18, 0.21)), open.mul(0.9)));
+  }).ElseIf(paint.greaterThan(Paint.WATER - 0.5), () => {
+    const wave = sin(positionWorld.x.mul(2.1).add(time.mul(1.3))).add(sin(positionWorld.z.mul(2.7).sub(time.mul(1.1)))).mul(0.06);
+    col.assign(col.mul(wave.add(1)));
+  });
+  return col;
+});
+
+/**
  * All buildings of the city. `uv` counts bays and floors; the first floor of a
  * wall shows the street-level sheet, and glass reflects the sky.
  */
 export function createFacadeMaterial(sheet: THREE.DataArrayTexture): MeshStandardNodeMaterial {
   const info = varying(attribute<"vec4">("aInfo", "vec4")).mul(255);
-  const tint = varying(attribute<"vec4">("aTint", "vec4")).rgb;
+  const tone = varying(attribute<"vec4">("aTint", "vec4"));
+  const tint = tone.rgb;
   const wall = varying(float(1).sub(step(0.2, normalGeometry.y)));
   const layer = int(info.x.add(0.5));
   const at = uv();
@@ -49,9 +100,15 @@ export function createFacadeMaterial(sheet: THREE.DataArrayTexture): MeshStandar
   // Some panes have their curtains drawn.
   const pane = fract(at.x.floor().mul(0.731).add(at.y.floor().mul(0.377)).add(info.x.mul(0.1)));
   const colour = sample.rgb.mul(mix(tint, vec3(1), glass)).mul(mix(float(1), pane.mul(1.5).add(0.5), glass));
-  mat.colorNode = vec4(colour.mul(dirt), 1);
-  mat.aoNode = street;
-  mat.roughnessNode = mix(mix(float(0.88), float(0.95), step(ROOF - 0.5, info.x)), float(0.12), glass);
+  const paint = info.z;
+  const painted = step(0.5, paint);
+  const ground = paintedSurface(at, paint, tint, vec2(info.w, tone.a.mul(255)).div(2), noise.sample(wp.xz.div(37)).g);
+  mat.colorNode = vec4(mix(colour, ground, painted).mul(dirt), 1);
+  mat.aoNode = mix(street, float(1), painted);
+  mat.roughnessNode = mix(
+    mix(mix(float(0.88), float(0.95), step(ROOF - 0.5, info.x)), float(0.12), glass),
+    mix(float(0.86), float(0.1), step(Paint.WATER - 0.5, paint)), painted,
+  );
   underClouds(mat);
   return mat;
 }

@@ -156,6 +156,8 @@ interface GraphicsProfile {
   /** Live map: `reach` is how far streets and buildings are loaded (metres);
    *  the others are the sizes of its ground textures (pixels). */
   map: { reach: number; roads: number; ground: number; pictureZoom: number };
+  /** Tier of `WATER_QUALITY`: reflections, refraction, waves and ripples. */
+  water: "low" | "medium" | "high";
   /** Aircraft lights shine on their surroundings. */
   lamps: boolean;
   shadows: {
@@ -194,6 +196,7 @@ export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
     cloudRange: 12500,
     city: { textures: "", facadeSize: 512, near: 1250, mid: 5000, far: 13000 },
     map: { reach: 6000, roads: 2048, ground: 2048, pictureZoom: 14 },
+    water: "high",
     lamps: true,
     shadows: {
       aircraftMap: 1024,
@@ -225,6 +228,7 @@ export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
     cloudRange: 9500,
     city: { textures: "_half", facadeSize: 256, near: 650, mid: 2400, far: 7000 },
     map: { reach: 2600, roads: 1024, ground: 1024, pictureZoom: 13 },
+    water: "low",
     lamps: false,
     shadows: {
       aircraftMap: 512,
@@ -238,6 +242,22 @@ export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
     },
   },
 };
+
+// --- Water ---------------------------------------------------------------
+/** The aircraft's own air stirs the water below this height (metres). */
+export const DOWNWASH_HEIGHT = 9;
+
+// --- Place names over the landscape --------------------------------------
+export const LABELS = {
+  /** Labels shown at once, on large and on small screens. */
+  most: 14,
+  mostSmall: 6,
+  /** The label points this high above the ground or roof (metres). */
+  above: 6,
+  /** Kept free for the instruments (pixels). */
+  margin: { top: 60, bottom: 130, cornerWidth: 190, cornerHeight: 190 },
+  marginSmall: { top: 24, bottom: 90, cornerWidth: 130, cornerHeight: 170 },
+} as const;
 
 // --- Propeller -----------------------------------------------------------
 /** Prop rpm at idle throttle. */

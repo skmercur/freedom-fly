@@ -100,6 +100,10 @@ export function useKeyboard(): void {
           useSettingsStore.getState().cycleLights();
           return;
         }
+        if (k === "n") {
+          useSettingsStore.getState().togglePlaceNames();
+          return;
+        }
         if (k === "v") {
           useSettingsStore.getState().cycleWind();
           return;

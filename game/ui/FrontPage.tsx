@@ -24,7 +24,7 @@ const SHOTS = [
     src: "/showcase/algeria.webp",
     alt: "The aircraft above the streets and earth-coloured houses of Ghardaïa in the M'zab valley",
     title: "Cross the whole of Algeria",
-    text: "Pick any of 558 towns, or take off from one of 45 civil airports. Streets, buildings and relief load as you fly.",
+    text: "Pick any of 558 towns, or take off from one of 45 civil airports. Streets, buildings and relief load as you fly, and landmarks are named along the way.",
   },
   {
     src: "/showcase/above-the-clouds.webp",
@@ -75,6 +75,7 @@ const CONTROLS: readonly (readonly [string, string])[] = [
   ["U", "Landing gear"],
   ["L", "Lights: all, nav, off"],
   ["V", "Wind strength"],
+  ["N", "Place names"],
   ["T", "Call the tower"],
   ["Right mouse", "Look around"],
   ["Esc", "Pause"],

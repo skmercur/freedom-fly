@@ -47,6 +47,7 @@ export function SettingsPanel() {
     mouseSteering,
     flightAssist,
     towerRadio,
+    placeNames,
     graphics,
     volume,
     toggleSound,
@@ -54,6 +55,7 @@ export function SettingsPanel() {
     toggleMouseSteering,
     toggleFlightAssist,
     toggleTowerRadio,
+    togglePlaceNames,
     setGraphics,
     setVolume,
   } = useSettingsStore();
@@ -102,6 +104,11 @@ export function SettingsPanel() {
             label="Tower Radio"
             on={towerRadio}
             onToggle={toggleTowerRadio}
+          />
+          <Toggle
+            label="Place Names"
+            on={placeNames}
+            onToggle={togglePlaceNames}
           />
           <FlightOptions />
           <Choice

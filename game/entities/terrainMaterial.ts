@@ -21,21 +21,23 @@ import {
   struct,
   uniform,
   texture,
+  time,
   varying,
   vec2,
   vec3,
   vec4,
   modelWorldMatrix,
 } from "three/tsl";
-import { cloudShadow } from "@/game/effects/atmosphere";
+import { cloudShadow, groundWind } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
+import { lakeReflection } from "@/game/effects/waterLight";
 import { quality } from "@/game/systems/quality";
 import { groundRect } from "@/game/systems/algiers";
 import { cityAlbedo, cityMask, cityShown } from "@/game/entities/cityGround";
 import {
   algiersShown, everywhere, groundFar, groundNear, groundShown, roadsFar, roadsNear, roadsShown, type GroundClip,
 } from "@/game/entities/groundClip";
-import { EDGE_RANGE } from "@/game/entities/roadMaterials";
+import { EDGE_RANGE, WATER_ALPHA, WATER_EDGE } from "@/game/entities/roadMaterials";
 import { ALGIERS_X, ALGIERS_Z } from "@/lib/constants";
 
 const Q = quality();
@@ -67,9 +69,9 @@ const GRADE: Record<keyof typeof LAYER, [number, number, number]> = {
   snow: [0.8, 0.85, 0.92],
 };
 
-const Surface = struct({ col: "vec3", nrm: "vec3", rough: "float" });
+const Surface = struct({ col: "vec3", nrm: "vec3", rough: "float", glow: "vec3" });
 interface SurfaceNode {
-  get(name: "col" | "nrm"): Node<"vec3">;
+  get(name: "col" | "nrm" | "glow"): Node<"vec3">;
   get(name: "rough"): Node<"float">;
 }
 
@@ -292,6 +294,7 @@ export function createTerrainMaterial(
 
     // --- Algiers -------------------------------------------------------------
     // Skipped as a whole in the home valley, which phones notice.
+    const glow = vec3(0).toVar();
     If(cityShown.mul(algiersShown).add(groundShown).add(roadsShown).greaterThan(0), () => {
       // Elsewhere in Algeria both come from the live map.
       const wide = vec4(0).toVar();
@@ -351,9 +354,25 @@ export function createTerrainMaterial(
       col.mulAssign(mix(float(1), street.g.mul(0.75).add(0.25), cityT));
       nrm.assign(normalize(mix(nrm, N, built.mul(0.75))));
       det.z.assign(mix(det.z, 0.88, built));
+
+      // --- Lakes and rivers, part of the same ground textures ----------------------
+      const wetNear = smoothstep(WATER_EDGE * 0.35, WATER_EDGE * 0.65, road.r).mul(smoothstep(WATER_EDGE * 1.6, WATER_EDGE * 1.25, road.r));
+      const wetFar = smoothstep(WATER_ALPHA * 0.3, WATER_ALPHA * 0.7, close.a).mul(smoothstep(0.75, 0.5, close.a)).mul(within(groundNear)).mul(groundShown);
+      const lakeT = mix(wetFar, wetNear, roadsIn).toVar();
+      If(lakeT.greaterThan(0.01), () => {
+        const wave = (size: number, speed: number) => noise.sample(xz.add(time.mul(speed)).div(size)).rg.sub(0.5);
+        const slope = wave(23, 0.9).mul(0.07).add(wave(7.1, 0.6).mul(0.08)).mul(smoothstep(2500, 60, dist).mul(0.85).add(0.15))
+          .mul(groundWind.length().mul(0.06).add(0.5));
+        const level = normalize(vec3(slope.x, 1, slope.y));
+        const shine = lakeReflection(level, mix(0.08, 0.24, smoothstep(200, 4000, dist)));
+        glow.assign(shine.rgb.mul(shine.a).mul(lakeT));
+        col.assign(mix(col, vec3(0.022, 0.07, 0.066).mul(shine.a.oneMinus()), lakeT));
+        nrm.assign(normalize(mix(nrm, vec3(0, 1, 0), lakeT)));
+        det.z.assign(mix(det.z, 1, lakeT));
+      });
     });
 
-    return Surface(col, nrm, det.z);
+    return Surface(col, nrm, det.z, glow);
   });
 
   const material = new MeshStandardNodeMaterial({ metalness: 0 });
@@ -363,6 +382,7 @@ export function createTerrainMaterial(
   material.colorNode = vec4(s.get("col"), 1);
   material.normalNode = normalize(s.get("nrm").transformDirection(cameraViewMatrix));
   material.roughnessNode = clamp(s.get("rough"), 0.45, 1);
+  material.emissiveNode = s.get("glow");
   material.aoNode = bake.x;
   material.receivedShadowNode = Fn(([shadow]: [Node<"float">]) =>
     shadow

@@ -1,8 +1,10 @@
 import type { MvtFeature } from "@/lib/mvt";
-import { fitBox, Style, type CityCell, type CitySource } from "@/game/systems/cityBuilder";
+import { fitBox, Style, type CityCell, type CitySource, type Site } from "@/game/systems/cityBuilder";
 import { groundRect } from "@/game/systems/algiers";
 import { geo, tileX, tileZ, zToLat } from "@/game/systems/geo";
 import { hash2D } from "@/game/systems/proceduralWorld";
+import { buildStructure } from "@/game/systems/structureBuilder";
+import { Structures, type Structure } from "@/game/systems/structures";
 import { ALGIERS_X, ALGIERS_Z } from "@/lib/constants";
 
 /** Zoom level at which the map has every building and street. */
@@ -20,6 +22,7 @@ interface Building {
   style: number;
   second: boolean;
   floors: number;
+  plaster?: readonly number[];
 }
 
 export interface TileRect {
@@ -46,15 +49,24 @@ function guess(area: number, long: number, short: number, desert: boolean, r: nu
   return { style: area > 70 && r < 0.4 ? Style.VILLA : Style.FLATS, floors: 1 + Math.round(r2 * 2) };
 }
 
+/** Map layers that say what the buildings are and what stands between them. */
+export type Surroundings = Record<"landuse" | "poi" | "water", MvtFeature[]>;
+const NOTHING: Surroundings = { landuse: [], poi: [], water: [] };
+
 /** Buildings of one map tile, sorted into quarters. */
 export class MapBuildings implements CitySource {
   readonly cells: CityCell[];
   /** South of the Atlas: earth instead of white plaster. */
   readonly earthen: boolean;
   private readonly quarters: Building[][] = Array.from({ length: QUARTERS }, () => []);
+  private readonly structures: Structure[][] = Array.from({ length: QUARTERS }, () => []);
 
-  constructor(features: MvtFeature[], tx: number, ty: number, rect: TileRect) {
+  constructor(features: MvtFeature[], tx: number, ty: number, rect: TileRect, around: Surroundings = NOTHING) {
     this.earthen = zToLat(rect.z0) < DESERT_LAT;
+    const baked = (x: number, z: number) => geo.baked && insideAlgiers(x, z);
+    // The home world is only real where Algiers is.
+    const real = (x: number, z: number) => geo.real || insideAlgiers(x, z);
+    const structures = new Structures(around, rect, this.earthen, baked, real);
     const sx = rect.w / 4096;
     const sz = rect.h / 4096;
     let id = 0;
@@ -78,7 +90,9 @@ export class MapBuildings implements CitySource {
         if (area < 14 || cx < 0 || cz < 0 || cx >= 4096 || cz >= 4096) continue;
         const x = rect.x0 + cx * sx;
         const z = rect.z0 + cz * sz;
-        if (geo.baked && insideAlgiers(x, z)) continue;
+        if (!real(x, z)) continue;
+        const standing = baked(x, z);
+        if (standing && around.poi.length === 0) continue;
         let corners = new Float64Array(ring.length);
         for (let i = 0; i < n; i++) {
           corners[i * 2] = rect.x0 + ring[i * 2] * sx;
@@ -89,6 +103,9 @@ export class MapBuildings implements CitySource {
           const ax = box.ux * box.a, az = box.uz * box.a, bx = -box.uz * box.b, bz = box.ux * box.b;
           corners = Float64Array.of(box.x - ax - bx, box.z - az - bz, box.x + ax - bx, box.z + az - bz, box.x + ax + bx, box.z + az + bz, box.x - ax + bx, box.z - az + bz);
         }
+        const role = structures.role(ring, cx, cz, corners, box, area);
+        if (role?.structure) structures.list.push(role.structure);
+        if (!role || role.replaces || standing) continue;
         const r = (salt: number) => hash2D(tx * 131 + id, ty * 977 - id * 3, salt);
         const look = guess(area, box.a * 2, box.b * 2, this.earthen, r(41), r(42));
         if (height > UNKNOWN_HEIGHT) {
@@ -96,18 +113,29 @@ export class MapBuildings implements CitySource {
           if (look.style === Style.SHED && look.floors > 5) look.style = Style.OFFICE;
           if (look.style === Style.VILLA && look.floors > 3) look.style = Style.FLATS;
         }
+        if (role.style !== undefined) look.style = role.style;
+        if (role.floors) look.floors = Math.min(Math.max(look.floors, role.floors[0]), Math.max(role.floors[1], height > UNKNOWN_HEIGHT ? look.floors : 0));
         if (area < 45) look.floors = Math.min(look.floors, 2);
         const quarter = (cx >= 2048 ? 1 : 0) + (cz >= 2048 ? 2 : 0);
-        this.quarters[quarter].push({ corners, ...look, second: r(43) > 0.55 });
+        this.quarters[quarter].push({ corners, ...look, second: r(43) > 0.55, plaster: this.earthen ? undefined : role.plaster });
       }
     }
+    structures.finish();
+    for (const s of structures.list) {
+      const quarter = (s.box.x >= rect.x0 + rect.w / 2 ? 1 : 0) + (s.box.z >= rect.z0 + rect.h / 2 ? 2 : 0);
+      this.structures[quarter].push(s);
+    }
     this.cells = this.quarters.map((q, i) => ({
-      ix: tx * 2 + (i & 1), iz: ty * 2 + (i >> 1), count: q.length, offset: i,
+      ix: tx * 2 + (i & 1), iz: ty * 2 + (i >> 1), count: q.length + this.structures[i].length, offset: i,
     }));
   }
 
   read(cell: CityCell, visit: Parameters<CitySource["read"]>[1]): void {
-    this.quarters[cell.offset].forEach((b, i) => visit(b.corners, b.style, b.second, b.floors, i));
+    this.quarters[cell.offset].forEach((b, i) => visit(b.corners, b.style, b.second, b.floors, i, b.plaster));
+  }
+
+  extras(cell: CityCell, site: Site): void {
+    for (const s of this.structures[cell.offset]) buildStructure(s, site);
   }
 }
 

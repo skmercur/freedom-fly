@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
   // can serve it without a Next.js server runtime.
   output: "export",
 
+  // Test pages end in `.dev.tsx`: they exist under `pnpm dev` and never ship.
+  pageExtensions: process.env.NODE_ENV === "development" ? ["dev.tsx", "tsx", "ts"] : ["tsx", "ts"],
+
   // A parent directory also contains a lockfile, so Next would otherwise infer
   // the workspace root two levels up (breaking module/TS resolution). Pin the
   // root to this project.

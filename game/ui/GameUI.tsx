@@ -3,10 +3,12 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useProgress } from "@react-three/drei";
 import { useGameStore } from "@/stores/gameStore";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { FrontPage } from "./FrontPage";
 import { SettingsPanel } from "./SettingsPanel";
 import { HUD } from "./HUD";
 import { Radio } from "./Radio";
+import { Landmarks } from "./Landmarks";
 import { TouchControls } from "./TouchControls";
 import { Button, FlightOptions, GlassPanel } from "./primitives";
 
@@ -105,6 +107,7 @@ function PauseOverlay() {
  */
 export function GameUI() {
   const phase = useGameStore((s) => s.phase);
+  const placeNames = useSettingsStore((s) => s.placeNames);
   const arriving = useGameStore((s) => s.arriving);
   const { progress } = useProgress();
   // The instruments go dark with the aircraft, leaving the wreck in clear view.
@@ -113,6 +116,7 @@ export function GameUI() {
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden font-sans text-white">
       <div className="safe-area">
+        {inFlight && placeNames && <Landmarks />}
         {inFlight && <HUD />}
         {(inFlight || phase === "crashed") && <Radio />}
         {phase === "flying" && <TouchControls />}

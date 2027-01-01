@@ -42,7 +42,7 @@ Anyone who wants to sell a product built on this repository should replace that 
 ## Algeria, loaded while flying
 
 Players' browsers fetch these directly from the services named here. Nothing is stored in this repository
-except `lib/algeria.json`.
+except `lib/algeria.json` and `lib/landmarks.json`.
 
 - **Streets, buildings, woods and coast**: © OpenStreetMap contributors (ODbL 1.0), as vector tiles in the
   OpenMapTiles schema (© OpenMapTiles, https://www.openmaptiles.org/, CC BY 4.0) served by OpenFreeMap,
@@ -54,6 +54,9 @@ except `lib/algeria.json`.
 - **Airports** (`lib/algeria.json`): names, codes and positions from Wikipedia,
   https://en.wikipedia.org/wiki/List_of_airports_in_Algeria, CC BY-SA 4.0. Military and closed fields are left
   out. Runway ends, towns and their Arabic names: © OpenStreetMap contributors, ODbL 1.0.
+- **Landmarks** (`lib/landmarks.json`): names, positions and stadium capacities from Wikidata,
+  https://www.wikidata.org, CC0 1.0. Military places are left out. `scripts/algeria/landmarks.mjs` shows how the
+  file is made. Other place names come with the map tiles above.
 
 ## Poly Haven
 

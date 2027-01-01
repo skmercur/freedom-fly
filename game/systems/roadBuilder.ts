@@ -1,4 +1,5 @@
 import type { MvtFeature } from "@/lib/mvt";
+import { triangulate } from "@/game/systems/cityBuilder";
 
 /**
  * Turns the roads, railways and runways of one map tile into flat ribbons.
@@ -8,7 +9,7 @@ import type { MvtFeature } from "@/lib/mvt";
  * vertex carries its distance across and along the road, from which the
  * material draws kerbs, lanes and crossings at any resolution.
  */
-export const RoadStyle = { PLAIN: 0, STREET: 1, HIGHWAY: 2, RUNWAY: 3, TAXIWAY: 4, RAIL: 5 } as const;
+export const RoadStyle = { PLAIN: 0, STREET: 1, HIGHWAY: 2, RUNWAY: 3, TAXIWAY: 4, RAIL: 5, WATER: 6 } as const;
 type Style = (typeof RoadStyle)[keyof typeof RoadStyle];
 
 interface Kind {
@@ -308,6 +309,18 @@ class Ribbons {
     this.index.push(first, first + 1, first + 2, first, first + 2, first + 3);
   }
 
+  /** A lake or a river, marked by its style alone. */
+  water(c: number[]): void {
+    const first = this.position.length / 2;
+    for (let i = 0; i < c.length; i += 2) {
+      this.position.push(c[i], c[i + 1]);
+      this.lane.push(0, 0, 0, 0);
+      this.kind.push(0, RoadStyle.WATER, 1, 0);
+      this.look.push(0, 0, 0, 0);
+    }
+    for (const i of triangulate(c, Math.sign(turn(c)))) this.index.push(first + i);
+  }
+
   cap(x: number, z: number, k: Kind): void {
     const r = k.width / 2 + ROAD_MARGIN;
     this.quad([[-r, -r], [r, -r], [r, r], [-r, r]].map(([a, b]) => [x + a, z + b, a, b, -1, -1] as const), k, false, true, false);
@@ -366,8 +379,34 @@ class Ribbons {
   }
 }
 
-/** Build a tile that measures `w` by `h` metres from its roads and aeroways. */
-export function buildRoads(transport: MvtFeature[], aeroways: MvtFeature[], w: number, h: number): RoadMesh {
+/** Water that is there all year, apart from the sea and swimming pools. */
+const INLAND = new Set(["lake", "river", "pond"]);
+
+const turn = (r: ArrayLike<number>): number => {
+  let twice = 0;
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) twice += r[j] * r[i + 1] - r[i] * r[j + 1];
+  return twice;
+};
+
+/** One outline from a shape and its islands, which follow it: each is joined by a cut. */
+function withIslands(outline: number[], islands: number[][]): number[] {
+  let out = outline;
+  for (const hole of islands) {
+    let best = [0, 0], least = Infinity;
+    for (let i = 0; i < out.length; i += 2) {
+      for (let j = 0; j < hole.length; j += 2) {
+        const d = (out[i] - hole[j]) ** 2 + (out[i + 1] - hole[j + 1]) ** 2;
+        if (d < least) { least = d; best = [i, j]; }
+      }
+    }
+    const [i, j] = best;
+    out = [...out.slice(0, i + 2), ...hole.slice(j), ...hole.slice(0, j + 2), ...out.slice(i)];
+  }
+  return out;
+}
+
+/** Build a tile that measures `w` by `h` metres from its roads, aeroways and inland water. */
+export function buildRoads(transport: MvtFeature[], aeroways: MvtFeature[], w: number, h: number, water: MvtFeature[] = []): RoadMesh {
   const sx = w / 4096;
   const sz = h / 4096;
   const ways: Way[] = [];
@@ -400,6 +439,16 @@ export function buildRoads(transport: MvtFeature[], aeroways: MvtFeature[], w: n
   }
   meet(ways);
   const out = new Ribbons();
+  for (const f of water) {
+    if (f.type !== 3 || f.tags.intermittent === 1 || !INLAND.has(String(f.tags.class))) continue;
+    const rings = f.parts.map((p) => Array.from(p, (v, i) => v * (i & 1 ? sz : sx)));
+    for (let i = 0; i < rings.length; i++) {
+      if (turn(rings[i]) <= 0) continue;
+      const islands: number[][] = [];
+      while (i + 1 < rings.length && turn(rings[i + 1]) <= 0) islands.push(rings[++i]);
+      if (rings[i - islands.length].length >= 6) out.water(withIslands(rings[i - islands.length], islands));
+    }
+  }
   const edge = (x: number, z: number) => x < 0.5 || z < 0.5 || x > w - 0.5 || z > h - 0.5;
   for (const c of chains(ways)) {
     const n = c.p.length;

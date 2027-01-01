@@ -117,6 +117,16 @@ export function cloudCoverAt(x: number, z: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** The same field in the shader, before it is cut into clouds and gaps; `blur` is a mip level. */
+export const cloudField = (p: Node<"vec2">, blur?: number) => {
+  const n = texture(noiseTexture());
+  const at = (scale: number) => {
+    const s = n.sample(p.div(scale));
+    return blur === undefined ? s : s.level(float(blur));
+  };
+  return at(COVER.scaleA).r.mul(0.66).add(at(COVER.scaleB).g.mul(0.36));
+};
+
 /**
  * Sunlight left after the cumulus deck (1 = clear). Traces toward the sun up to
  * the cloud base, then reads the same cover field the sprites are placed from.
@@ -126,9 +136,5 @@ export const cloudShadow = Fn(([xz]: [Node<"vec2">]) => {
   const p = xz
     .add(sunDirection.xz.div(sunDirection.y).mul(reach))
     .sub(cloudDrift);
-  const n = texture(noiseTexture());
-  const a = n.sample(p.div(COVER.scaleA)).r;
-  const b = n.sample(p.div(COVER.scaleB)).g;
-  const cover = smoothstep(COVER.low, COVER.high, a.mul(0.66).add(b.mul(0.36)));
-  return cover.mul(0.68).oneMinus();
+  return smoothstep(COVER.low, COVER.high, cloudField(p)).mul(0.68).oneMinus();
 });

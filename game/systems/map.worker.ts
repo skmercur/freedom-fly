@@ -1,6 +1,7 @@
 import { readTile } from "@/lib/mvt";
 import { buildCity, type CityLod, type CityMesh } from "@/game/systems/cityBuilder";
 import { setGeoFrame } from "@/game/systems/geo";
+import { readNames, type MapName } from "@/game/systems/mapNames";
 import { MAP_ZOOM, MapBuildings, tileRect } from "@/game/systems/mapTile";
 import { fetchMapTile } from "@/game/systems/openMap";
 import { addReliefTile, clearRelief } from "@/game/systems/relief";
@@ -16,7 +17,7 @@ export type MapRequest =
   | { kind: "drop"; tile: number };
 
 export type MapReply =
-  | { kind: "loaded"; id: number; roads: RoadMesh | null; counts: number[]; failed: boolean }
+  | { kind: "loaded"; id: number; roads: RoadMesh | null; counts: number[]; names: MapName[]; failed: boolean }
   | { kind: "built"; id: number; mesh: CityMesh };
 
 const scope = self as unknown as {
@@ -38,15 +39,15 @@ async function load(id: number, x: number, y: number): Promise<void> {
   }
   if (from !== epoch) return;
   if (!bytes) {
-    scope.postMessage({ kind: "loaded", id, roads: null, counts: [0, 0, 0, 0], failed }, []);
+    scope.postMessage({ kind: "loaded", id, roads: null, counts: [0, 0, 0, 0], names: [], failed }, []);
     return;
   }
   const rect = tileRect(x, y);
-  const layers = readTile(bytes, ["building", "transportation", "aeroway"]);
-  const buildings = new MapBuildings(layers.building, x, y, rect);
+  const layers = readTile(bytes, ["building", "transportation", "aeroway", "landuse", "poi", "water"]);
+  const buildings = new MapBuildings(layers.building, x, y, rect, layers);
   tiles.set(id, { buildings, x0: rect.x0, z0: rect.z0 });
-  const roads = buildRoads(layers.transportation, layers.aeroway, rect.w, rect.h);
-  scope.postMessage({ kind: "loaded", id, roads, counts: buildings.cells.map((c) => c.count), failed }, [
+  const roads = buildRoads(layers.transportation, layers.aeroway, rect.w, rect.h, layers.water);
+  scope.postMessage({ kind: "loaded", id, roads, counts: buildings.cells.map((c) => c.count), names: readNames(layers.poi), failed }, [
     roads.position.buffer, roads.lane.buffer, roads.kind.buffer, roads.look.buffer, roads.index.buffer,
   ]);
 }

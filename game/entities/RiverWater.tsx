@@ -1,28 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { MeshPhysicalNodeMaterial, type Node } from "three/webgpu";
-import {
-  attribute,
-  cameraPosition,
-  cameraViewMatrix,
-  clamp,
-  exp,
-  Fn,
-  mix,
-  normalize,
-  positionWorld,
-  smoothstep,
-  texture,
-  time,
-  uv,
-  varying,
-  vec2,
-  vec3,
-} from "three/tsl";
-import { cloudShadow, groundWind } from "@/game/effects/atmosphere";
-import { noiseTexture } from "@/game/effects/noiseTexture";
+import type { Node } from "three/webgpu";
+import { attribute, positionWorld, smoothstep, uv, varying } from "three/tsl";
+import { cloudShadow } from "@/game/effects/atmosphere";
+import { releaseWater, takeWater } from "@/game/effects/gameWater";
 import {
   getRiverCenterX,
   getRiverHalfWidth,
@@ -37,82 +21,21 @@ import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 
 /**
  * Glacial river: a ribbon following the channel, re-centred as the camera moves.
- * Each vertex carries real water depth (surface minus bed), which drives
- * absorption colour, transparency over the shallows and foam along the banks.
+ * Each vertex carries real water depth (surface minus bed), which ends the sheet
+ * at the banks and gives the water its colour where the bed cannot be seen.
  */
 const STRIP_LEN = 14000;
 const Z_SEGS = 560;
 const X_SEGS = 24;
 const SNAP = (STRIP_LEN / Z_SEGS) * 20;
 
-function createWaterMaterial(): MeshPhysicalNodeMaterial {
-  const info = varying(attribute<"vec2">("aWater", "vec2"));
-  const depth = info.x;
-  const noise = texture(noiseTexture());
-  const wp = positionWorld;
-
-  // Flow-aligned coordinates (metres), advected downstream.
-  const flow = uv();
-  const layer = (sx: number, sz: number, speed: number) =>
-    noise.sample(vec2(flow.x.div(sx), flow.y.sub(time.mul(speed)).div(sz)));
-
-  const mat = new MeshPhysicalNodeMaterial({
-    transparent: true,
-    metalness: 0,
-    ior: 1.33,
-  });
-
-  const dist = wp.distance(cameraPosition);
-  const foam = Fn(() => {
-    const churn = layer(23, 60, 3.2).g.mul(0.6).add(layer(7, 15, 4.1).a.mul(0.5));
-    const bank = smoothstep(0.9, 0.05, depth);
-    const rapids = smoothstep(0.74, 0.95, layer(150, 900, 1.4).r).mul(0.35);
-    return smoothstep(0.52, 0.85, churn.add(bank.mul(0.4)).add(rapids.mul(0.3)).sub(0.12))
-      .mul(clamp(bank.add(rapids), 0, 1));
-  })();
-
-  mat.colorNode = Fn(() => {
-    const shallow = vec3(0.13, 0.26, 0.235);
-    const deep = vec3(0.014, 0.088, 0.092);
-    const body = mix(deep, shallow, exp(depth.mul(-0.75)));
-    return mix(body, vec3(0.72, 0.78, 0.8), foam);
-  })();
-  mat.opacityNode = clamp(
-    smoothstep(0.0, 1.5, depth).mul(0.62).add(smoothstep(0, 0.12, depth).mul(0.34)).add(foam),
-    0,
-    0.98,
-  );
-  mat.normalNode = Fn(() => {
-    const a = layer(34, 46, 2.4);
-    const b = layer(11, 14, 3.4);
-    const c = layer(3.6, 4.2, 4.0);
-    const fade = smoothstep(1500, 60, dist).mul(0.8).add(0.2);
-    const slope = a.rg
-      .sub(0.5)
-      .mul(0.14)
-      .add(b.gr.sub(0.5).mul(0.16))
-      .add(c.ar.sub(0.5).mul(0.11))
-      .mul(fade)
-      .mul(groundWind.length().mul(0.07).add(0.75));
-    return normalize(
-      normalize(vec3(slope.x, 1, slope.y)).transformDirection(cameraViewMatrix),
-    );
-  })();
-  // Ripples below pixel size act as extra roughness far away.
-  mat.roughnessNode = mix(0.06, 0.24, smoothstep(150, 3500, dist)).add(foam.mul(0.5));
-  mat.receivedShadowNode = Fn(([shadow]: [Node<"float">]) =>
-    shadow.mul(info.y).mul(cloudShadow(wp.xz)),
-  ) as unknown as typeof mat.receivedShadowNode;
-  return mat;
-}
-
 export function RiverWater() {
-  const holder = useRef<THREE.Group>(null);
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
 
   useEffect(() => {
-    const h = holder.current;
-    if (!h) return;
-
+    const system = takeWater(gl, scene, camera);
     const row = X_SEGS + 1;
     const count = (Z_SEGS + 1) * row;
     const position = new Float32Array(count * 3);
@@ -138,12 +61,18 @@ export function RiverWater() {
     geometry.setAttribute("aWater", new THREE.BufferAttribute(water, 2));
     geometry.setIndex(new THREE.BufferAttribute(index, 1));
 
-    const material = createWaterMaterial();
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 1;
-    h.add(mesh);
+    // Depth and baked sunlight.
+    const info = varying(attribute<"vec2">("aWater", "vec2"));
+    const surface = system.createSurface({
+      preset: "river",
+      geometry,
+      // Across the channel, and along it: ripples follow every bend.
+      course: uv() as unknown as Node<"vec2">,
+      depth: () => info.x.max(0) as unknown as Node<"float">,
+      coverage: () => smoothstep(0, 0.12, info.x) as unknown as Node<"float">,
+      shadow: (light) => light.mul(info.y).mul(cloudShadow(positionWorld.xz)) as unknown as Node<"float">,
+    });
+    const { mesh } = surface;
 
     // Rows are world-aligned, so a re-centre only computes the rows it exposes.
     const stepZ = STRIP_LEN / Z_SEGS;
@@ -207,11 +136,11 @@ export function RiverWater() {
     return () => {
       unsub();
       offWorld();
-      h.remove(mesh);
+      system.removeSurface(surface);
+      releaseWater();
       geometry.dispose();
-      material.dispose();
     };
-  }, []);
+  }, [gl, scene, camera]);
 
-  return <group ref={holder} />;
+  return null;
 }

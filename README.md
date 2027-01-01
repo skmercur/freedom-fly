@@ -20,6 +20,8 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 - **Algiers** — the real city on its real relief: coastline, port, streets and about 100,000 buildings from OpenStreetMap, with the Maqam Echahid, the Djamaa el Djazaïr, Notre-Dame d'Afrique, the Grande Poste, Ketchaoua and the El Aurassi modelled by hand. Start above the bay, or follow the river north from the airfield.
 - **The whole of Algeria** — pick any of 558 towns or 45 civil airports. Relief, satellite colours, streets with lane markings, and buildings stream in from open map services as you fly (an internet connection is needed for this part).
 - **Phones and tablets** — detected automatically: touch controls, lighter graphics, a resolution and a level of detail that adapt to the device. Settings can force either profile.
+- **Water** — wind-driven waves with real reflections, refraction, depth colour, caustics, surf and wakes. It is a package of its own in `game/water/`, with a test bench at `/water-lab` under `pnpm dev`.
+- **Landmarks** — names of towns, mountains, mosques, stadiums, ruins and more appear over the landscape as you fly across Algeria. Stadiums, sports grounds, mosques, churches and forts have their own shapes.
 - **Runway or air start** — take off from the home airfield, or begin above the river. The HUD points back to the airfield from anywhere.
 - **Flight assist** — on by default: levels the wings when you let go and prevents stalls and overloads. Switch it off in Settings for loops and rolls.
 - **Land anywhere flat enough** — gear down, gently, wings level. Hard or steep contact, trees, the river and a belly landing each end the flight.
@@ -73,6 +75,7 @@ Then open [http://localhost:3000](http://localhost:3000).
 | **L**            | Lights: all, navigation only, off |
 | **T**            | Call the control tower       |
 | **V**            | Wind: calm, light, moderate, strong |
+| **N**            | Names of towns and landmarks on / off |
 | **Mouse**        | Steer (aim to fly); RMB drag = free-look |
 | **Esc**          | Pause / resume               |
 | **Space / Enter** | Fly again after a crash     |
@@ -91,6 +94,7 @@ components/              React gluing layer
   └─ ErrorBoundary.tsx
 game/
   ├─ entities/          Aircraft, Terrain, Scenery, RiverWater, Runway and their materials
+  ├─ water/             Reusable water: waves, reflections, refraction, foam, ripples
   ├─ effects/           Clouds, environment lighting, crash fire and debris, shake
   ├─ hooks/             useKeyboard
   ├─ systems/           Flight physics, input, gamepad, terrain, scene, engine

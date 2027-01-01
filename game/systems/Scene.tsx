@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Environment } from "@/game/effects/Environment";
+import { WaterDriver } from "@/game/effects/WaterDriver";
 import { Clouds } from "@/game/effects/Clouds";
 import { CrashEffects } from "@/game/effects/CrashEffects";
 import { Terrain } from "@/game/entities/Terrain";
@@ -61,6 +62,7 @@ export function Scene() {
       <Environment />
       <Wreckage />
       <CrashEffects />
+      <WaterDriver />
     </>
   );
 }

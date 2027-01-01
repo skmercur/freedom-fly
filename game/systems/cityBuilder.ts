@@ -42,7 +42,7 @@ export interface CityMesh {
   normal: Int8Array;
   /** Along the wall in bays and up it in floors. */
   uv: Float32Array;
-  /** Facade layer, row of the street-level sheet, two spares. */
+  /** Facade layer, row of the street-level sheet, paint and its parameter. */
   info: Uint8Array;
   color: Uint8Array;
   index: Uint32Array;
@@ -61,8 +61,23 @@ export interface CitySource {
   /** Visit each building: corners as x, z pairs in world metres, clockwise from above. */
   read(
     cell: CityCell,
-    visit: (corners: Float64Array, style: number, second: boolean, floors: number, i: number) => void,
+    visit: (corners: Float64Array, style: number, second: boolean, floors: number, i: number, plaster?: readonly number[]) => void,
   ): void;
+  /** Add whatever in the cell is more than walls and a roof. */
+  extras?(cell: CityCell, site: Site): void;
+}
+
+/** What `CitySource.extras` builds into. */
+export interface Site {
+  b: Buffers;
+  lod: CityLod;
+  /** World position of the mesh's origin. */
+  ox: number;
+  oz: number;
+  /** Stretch the mesh's height range. */
+  grow(low: number, high: number): void;
+  /** Make the area inside the corners (world x, z pairs) solid up to `top`. */
+  solid(corners: ArrayLike<number>, top: number): void;
 }
 
 export class CityFile implements CitySource {
@@ -118,8 +133,18 @@ export class CityFile implements CitySource {
   }
 }
 
-/** Smallest rectangle around the corners: centre, unit long axis, half sizes. */
-export function fitBox(c: Float64Array) {
+/** A rectangle on the ground: centre, unit long axis, half length and half width. */
+export interface Box {
+  x: number;
+  z: number;
+  ux: number;
+  uz: number;
+  a: number;
+  b: number;
+}
+
+/** Smallest rectangle around the corners. */
+export function fitBox(c: Float64Array): Box {
   let best = { area: Infinity, x: 0, z: 0, ux: 1, uz: 0, a: 1, b: 1 };
   const n = c.length / 2;
   for (let i = 0; i < n; i++) {
@@ -160,7 +185,7 @@ const cross = (ax: number, az: number, bx: number, bz: number, cx: number, cz: n
   (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
 
 /** Ear clipping for the small polygons at hand; the corners run one way round. */
-function triangulate(c: Float64Array, sign: number): number[] {
+export function triangulate(c: ArrayLike<number>, sign: number): number[] {
   const left = Array.from({ length: c.length / 2 }, (_, i) => i);
   const out: number[] = [];
   let guard = left.length * left.length;
@@ -175,6 +200,8 @@ function triangulate(c: Float64Array, sign: number): number[] {
       const blocked = left.some((k) => {
         if (k === p || k === q || k === r) return false;
         const x = c[k * 2], z = c[k * 2 + 1];
+        // Holes are joined to their outline by a cut, which has every point twice.
+        if ((x === ax && z === az) || (x === bx && z === bz) || (x === dx && z === dz)) return false;
         return cross(ax, az, bx, bz, x, z) * sign >= 0 && cross(bx, bz, dx, dz, x, z) * sign >= 0 && cross(dx, dz, ax, az, x, z) * sign >= 0;
       });
       if (!blocked) { cut = i; break; }
@@ -187,7 +214,10 @@ function triangulate(c: Float64Array, sign: number): number[] {
   return out;
 }
 
-class Buffers {
+/** How the facade material paints a surface that is not on the facade sheet. */
+export const Paint = { SHEET: 0, PLAIN: 1, FOOTBALL: 2, COURT: 3, TRACK: 4, SEATS: 5, ARCHES: 6, WATER: 7 } as const;
+
+export class Buffers {
   position: number[] = [];
   normal: number[] = [];
   uv: number[] = [];
@@ -201,6 +231,16 @@ class Buffers {
     this.uv.push(u, v);
     this.info.push(layer, street, 0, 0);
     this.color.push(tint[0], tint[1], tint[2], 255);
+    return this.position.length / 3 - 1;
+  }
+
+  /** A vertex with a paint of its own; `a` and `b` (0..255) are its parameters. */
+  paint(x: number, y: number, z: number, n: readonly number[], u: number, v: number, paint: number, tint: readonly number[], a = 0, b = 255): number {
+    this.position.push(x, y, z);
+    this.normal.push(n[0] * 127, n[1] * 127, n[2] * 127, 0);
+    this.uv.push(u, v);
+    this.info.push(Layer.ROOF, NO_STREET, paint, a);
+    this.color.push(tint[0], tint[1], tint[2], b);
     return this.position.length / 3 - 1;
   }
 }
@@ -219,7 +259,30 @@ export function buildCity(file: CitySource, cells: CityCell[], lod: CityLod, ox:
 
   const earth = file.earthen ? EARTH : WHITE;
 
-  for (const cell of cells) file.read(cell, (raw, style, second, floors, i) => {
+  const solid = (c: ArrayLike<number>, top: number) => {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    const first = allCorners.length / 2;
+    for (let k = 0; k < c.length; k += 2) {
+      const x = c[k] - ox, z = c[k + 1] - oz;
+      allCorners.push(x, z);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+    }
+    solids.push(x0, z0, x1, z1, top, first, c.length / 2);
+  };
+  const site: Site = {
+    b, lod, ox, oz,
+    grow: (low, high) => {
+      minY = Math.min(minY, low);
+      maxY = Math.max(maxY, high);
+    },
+    solid: (c, top) => {
+      if (lod === 0) solid(c, top);
+    },
+  };
+  if (file.extras) for (const cell of cells) file.extras(cell, site);
+
+  for (const cell of cells) file.read(cell, (raw, style, second, floors, i, own) => {
     let area = 0;
     for (let k = 0, n = raw.length / 2; k < n; k++) {
       const j = (k + 1) % n;
@@ -257,7 +320,7 @@ export function buildCity(file: CitySource, cells: CityCell[], lod: CityLod, ox:
     maxY = Math.max(maxY, top);
 
     const shade = 0.82 + r(3) * 0.18;
-    const plaster = PLASTER[Math.floor(r(1) ** 1.5 * PLASTER.length)];
+    const plaster = own ?? PLASTER[Math.floor(r(1) ** 1.5 * PLASTER.length)];
     const plain = style === Style.SHED || style === Style.OFFICE;
     const tint = (plain ? [245, 246, 246] : plaster).map((v, q) => v * shade * earth[q]);
     const layer = WALL_OF[style];
@@ -361,17 +424,7 @@ export function buildCity(file: CitySource, cells: CityCell[], lod: CityLod, ox:
       }
     }
 
-    if (lod === 0) {
-      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-      const first = allCorners.length / 2;
-      for (let k = 0; k < n; k++) {
-        const x = c[k * 2] - ox, z = c[k * 2 + 1] - oz;
-        allCorners.push(x, z);
-        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
-        z0 = Math.min(z0, z); z1 = Math.max(z1, z);
-      }
-      solids.push(x0, z0, x1, z1, top, first, n);
-    }
+    if (lod === 0) solid(c, top);
   });
 
   if (minY === Infinity) minY = maxY = 74;

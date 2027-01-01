@@ -9,13 +9,14 @@ import { cityGeometry, Facades } from "@/game/entities/cityFacade";
 import {
   algiersShown, everywhere, groundFar, groundNear, groundShown, roadsFar, roadsNear, roadsShown, type GroundClip,
 } from "@/game/entities/groundClip";
-import { createPictureMaterial, createRoadMaterial, createRoadOverlay } from "@/game/entities/roadMaterials";
+import { createPictureMaterial, createRoadMaterial, createRoadOverlay, createWaterOverlay } from "@/game/entities/roadMaterials";
 import type { CityLod, CityMesh } from "@/game/systems/cityBuilder";
 import { setLiveMapReady, setLiveSolids } from "@/game/systems/cityState";
 import { worldCuller, type OcclusionState } from "@/game/systems/culling";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { sceneDetail } from "@/game/systems/adaptiveResolution";
-import { geo, tileU, tileV } from "@/game/systems/geo";
+import { landmarks } from "@/game/systems/landmarks";
+import { geo, tileU, tileV, xToLon, zToLat } from "@/game/systems/geo";
 import type { MapReply, MapRequest } from "@/game/systems/map.worker";
 import { MAP_ZOOM, QUARTERS, tileRect, type TileRect } from "@/game/systems/mapTile";
 import { fetchPicture } from "@/game/systems/openMap";
@@ -217,6 +218,7 @@ class MapStream {
     new RoadLayer(roadsNear, createRoadMaterial(roadsNear.texel), 0),
     new RoadLayer(roadsFar, createRoadMaterial(roadsFar.texel), 0),
     new RoadLayer(groundNear, createRoadOverlay(groundNear.texel), 1),
+    new RoadLayer(groundNear, createWaterOverlay(), 0.5),
   ] as const;
   private readonly near = new PictureLayer(groundNear, Q.map.pictureZoom);
   private readonly far = new PictureLayer(groundFar, Q.map.pictureZoom - 2);
@@ -261,6 +263,7 @@ class MapStream {
     if (!tile) return;
     tile.state = "loaded";
     tile.counts = data.counts;
+    landmarks.setTile(tile.key, data.names, tile, zToLat, xToLon);
     if (data.roads && data.roads.index.length > 0) {
       tile.roads = roadGeometry(data.roads);
       for (const l of this.layers) l.add(tile);
@@ -277,6 +280,7 @@ class MapStream {
     tile.roads?.dispose();
     tile.parts.forEach((p, i) => this.freePart(tile, p, i));
     this.byId.delete(tile.id);
+    landmarks.setTile(tile.key, null);
     this.tiles.delete(tile.key);
   }
 
@@ -341,7 +345,7 @@ class MapStream {
         continue;
       }
       for (const i of t.drawn) if (t.parts[i].mesh) t.parts[i].mesh!.visible = false;
-      t.drawn = geo.real ? this.pick(t, cam) : [];
+      t.drawn = this.pick(t, cam);
       if (d < READY_RADIUS && geo.real && t.parts[WHOLE].state !== "loaded" && !t.drawn.length) settled = false;
     }
     if (!this.ready && settled && (!geo.real || (this.near.settled && this.far.settled && this.building.size === 0 && this.arrivals.length === 0))) {
@@ -378,8 +382,9 @@ class MapStream {
     this.building.set(id, { tile, part });
     const quarter = part === WHOLE ? -1 : (part - 1) % QUARTERS;
     const lod: CityLod = part >= full(0) ? 0 : 1;
-    whenRelief(tile.x0 - 300, tile.z0 - 300, tile.x0 + tile.w + 300, tile.z0 + tile.h + 300, () =>
-      this.post({ kind: "build", id, tile: tile.id, quarter, lod }));
+    const build = () => this.post({ kind: "build", id, tile: tile.id, quarter, lod });
+    if (geo.real) whenRelief(tile.x0 - 300, tile.z0 - 300, tile.x0 + tile.w + 300, tile.z0 + tile.h + 300, build);
+    else build();
   }
 
   private arrive(): boolean {
@@ -434,7 +439,10 @@ class MapStream {
     const drew =
       at(roadsNear, Q.map.roads, 0.3, this.layers[0].show) ||
       at(roadsFar, Q.map.roads, 0.3, this.layers[1].show) ||
-      (geo.real && (at(groundNear, Q.map.ground, 0.15, this.layers[2].show) || at(groundFar, Q.map.ground, 0, () => {})));
+      (geo.real && (at(groundNear, Q.map.ground, 0.15, (...square) => {
+        this.layers[2].show(...square);
+        this.layers[3].show(...square);
+      }) || at(groundFar, Q.map.ground, 0, () => {})));
     if (drew) {
       const near = [...this.tiles.values()].some((t) => t.roads !== null);
       roadsShown.value = near ? 1 : 0;

@@ -39,7 +39,7 @@ This section distinguishes **what is currently implemented in the repository** f
 | **3D Asset Pipeline** | GLB models in `public/models/` compressed with `gltf-transform` (`EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp`), decoded by `GLTFLoader` + `MeshoptDecoder`. Raw sources in `assets/`. | **Blender** for all 3D authoring → **GLB/glTF 2.0** interchange supporting skeletal animation, morph targets, and PBR. Optimize with **Meshopt** (preferred for runtime decode speed) or **Draco** where appropriate, and **KTX2** (BasisU) / WebP for textures. |
 | **UI & State** | **React 19.2.4**, **Tailwind CSS 4**, **Framer Motion 12**, **Zustand 5** (`gameStore`, `settingsStore`). HUD updates via direct DOM refs in `requestAnimationFrame`. | TypeScript UI architecture. React is already established for menus, settings, and HUD overlays — keep it strictly decoupled from the 3D render loop and hot-path simulation state. |
 | **Audio** | Procedural **Web Audio API** synthesizer (`lib/audio.ts`). | Keep audio decoupled from rendering and UI; support procedural synth and streamed audio buffers behind the `AudioEngine` boundary. |
-| **Backend & Multiplayer** | **None.** 100% client-side static export deployed to Cloudflare Pages, which builds every push to `master` (`pnpm build` → `out/`). Response headers: `public/_headers`. | When server-side features (multiplayer, accounts, leaderboards, cloud saves) are required, implement an **authoritative Rust backend** with persistent storage and secure transport (TLS/WSS/WebTransport). |
+| **Backend & Multiplayer** | **None.** 100% client-side static export on Cloudflare Pages (`pnpm build` → `out/`). A push does not build it: start a deployment of `master` for the Pages project `freedom-fly` in the Cloudflare dashboard or through its API. Response headers: `public/_headers`. | When server-side features (multiplayer, accounts, leaderboards, cloud saves) are required, implement an **authoritative Rust backend** with persistent storage and secure transport (TLS/WSS/WebTransport). |
 
 > [!IMPORTANT]
 > **Unused Dependencies Currently in `package.json`**: `@react-three/postprocessing` and `postprocessing` are installed in `package.json` but imported nowhere in the codebase. Do not wire WebGL-only postprocessing passes onto `WebGPURenderer` without verifying WebGPU compatibility and frame-budget cost; remove them when cleaning up dependencies.
@@ -188,8 +188,8 @@ freedom-fly/
 │   │   ├── windsock.ts          # Live windsock split out of the airfield mesh
 │   │   ├── Terrain.tsx          # Quadtree terrain: worker-built, pooled, geomorphed tiles
 │   │   ├── terrainMaterial.ts   # TSL terrain layers, baked light, cloud shadows
-│   │   ├── RiverWater.tsx       # River surface that follows the carved valley
-│   │   ├── Sea.tsx              # The Mediterranean north of Algiers
+│   │   ├── RiverWater.tsx       # River geometry and depth for a `WaterSurface`
+│   │   ├── Sea.tsx              # The Mediterranean as a `WaterSurface`: depth and coast
 │   │   ├── City.tsx             # Algiers: streams building blocks, landmarks, ships, palms
 │   │   ├── cityMaterials.ts     # Facade sheet and vertex-painted materials
 │   │   ├── LiveMap.tsx          # Streams streets, buildings and satellite colours of Algeria
@@ -208,10 +208,27 @@ freedom-fly/
 │   │   ├── Clouds.tsx           # Six-way-lit cloud atlas, one depth-sorted instanced draw
 │   │   ├── sunShadows.ts        # Three sun shadow maps: aircraft, near, far
 │   │   ├── atmosphere.ts        # Shared fog, cloud cover and cloud-shadow field
+│   │   ├── gameWater.ts         # The one `WaterSystem` of the flight scene
+│   │   ├── WaterDriver.tsx      # Steps it; wind, downwash and splashes of the aircraft
+│   │   ├── waterLight.ts        # What water reflects: sky, cirrus and cumulus; lakes in the terrain
+│   │   ├── shoreMap.ts          # Distance to the shore around the camera, as a texture
 │   │   ├── AircraftLights.tsx   # Navigation, strobe, beacon and landing lights
 │   │   ├── CrashEffects.tsx     # Pooled fire, smoke, dust, spray, shards and ground scars
 │   │   ├── crashMaterials.ts    # TSL sprite and ground-scar materials
 │   │   └── shake.ts             # Trauma-squared camera shake channel
+│   ├── water/                   # Reusable water package; knows nothing about the game but its noise texture
+│   │   ├── WaterSystem.ts       # API: createSurface, setWind, addRipple, addWake, setRain, update, dispose
+│   │   ├── WaterSurface.ts      # One body of water: sheet, settings, transitions between presets
+│   │   ├── WaterMaterial.ts     # Puts light together: reflection, refraction, absorption, foam
+│   │   ├── WaterShaders.ts      # TSL: Gerstner waves, ripples, Fresnel, Beer-Lambert, glint, caustics
+│   │   ├── WaterSimulation.ts   # Wave state on the CPU (`heightAt`) and setting uniforms
+│   │   ├── WaterReflection.ts   # Screen-space reflection, and a planar mirror for `ultra`
+│   │   ├── WaterRefraction.ts   # Scene colour and depth behind the surface
+│   │   ├── WaterFoam.ts         # Crests, surf and wakes
+│   │   ├── WaterInteraction.ts  # Wave equation on the GPU: ripples, wakes, rain
+│   │   ├── WaterFall.ts         # Falling sheet that stirs its pool
+│   │   ├── WaterPresets.ts      # Seven presets and four quality tiers
+│   │   └── WaterDebug.ts        # Debug views and statistics
 │   ├── hooks/
 │   │   └── useKeyboard.ts       # Window keyboard listeners (QWERTY + AZERTY) → input bus / store
 │   ├── systems/                 # Simulation, physics, input, scene orchestration
@@ -238,6 +255,11 @@ freedom-fly/
 │   │   ├── openMap.ts           # The only calls to open map services
 │   │   ├── map.worker.ts        # Map tiles → buildings (mapTile.ts) and roads (roadBuilder.ts)
 │   │   ├── places.ts            # Airports and towns of Algeria (lib/algeria.json)
+│   │   ├── landmarkList.ts      # Well-known places (lib/landmarks.json)
+│   │   ├── mapNames.ts          # Named places of a map tile
+│   │   ├── landmarks.ts         # Chooses, places and hides the labels over the landscape
+│   │   ├── structures.ts        # Map outlines → stadiums, pitches, mosques, churches, forts…
+│   │   ├── structureBuilder.ts  # Meshes of those structures
 │   │   ├── quality.ts           # Full or light graphics profile, chosen for the device
 │   │   ├── adaptiveResolution.ts # Trades resolution, then detail, for frame rate on phones
 │   │   ├── worldWorkers.ts      # Priority worker pool for world.worker.ts
@@ -259,6 +281,7 @@ freedom-fly/
 │       ├── FrontPage.tsx        # First page: in-game still, then the live demo flight; gallery, controls, repo link
 │       ├── PlacePicker.tsx      # Search for a town or airport to fly from
 │       ├── SettingsPanel.tsx    # Sound, music, mouse steering, volume controls
+│       ├── Landmarks.tsx        # Draws the place names in reused elements
 │       ├── Radio.tsx            # Plays tower calls and shows their captions
 │       ├── TouchControls.tsx    # Coarse-pointer virtual stick + throttle rail
 │       └── primitives.tsx       # GlassPanel and Button primitives
@@ -268,6 +291,7 @@ freedom-fly/
 │   ├── synth/                   # Engine model (firing order, exhaust, propeller), music, noise
 │   ├── phone.ts                 # Full screen, orientation and wake lock
 │   ├── algeria.json             # Generated by scripts/algeria/places.mjs
+│   ├── landmarks.json           # Generated by scripts/algeria/landmarks.mjs
 │   ├── mvt.ts                   # Vector tile reader
 │   ├── algiers.json             # Generated by scripts/algiers/bake.mjs
 │   ├── options.ts               # Wind and light option lists, labels and cycling
@@ -495,7 +519,7 @@ Target a steady **60 FPS** baseline (**16.67 ms** frame budget) on mid-range des
 | **CPU Simulation + Physics + Raycasts** | **≤ 2.5 ms** | Rapier step + aero + BVH ground probes (currently 5–6 rays/frame). |
 | **CPU Scene & React/UI Overhead** | **≤ 1.5 ms** | Zero React renders during `flying`; direct DOM ref updates only. |
 | **GPU Render Time** | **≤ 10.0 ms** | Leave headroom for browser compositing and thermal throttling. |
-| **Draw Calls** | **≤ 170** | Measured 61–149 depending on the view, shadow maps included. |
+| **Draw Calls** | **≤ 170** | Measured 61–149 depending on the view, shadow maps included; 95–118 over Algiers and its bay. |
 | **Active Triangles** | **≤ 1.4M** visible | Measured 0.45–1.33M with 36–47k trees in view, at 61–76 FPS on the development machine. |
 | **Initial Model Payload** | **≤ 6 MB** total | About 0.5 MB of models and 3.7 MB of textures. |
 | **JS Heap Allocations in Loop** | **0 B / frame** target | Avoid GC pauses; reuse scratch math objects and typed arrays. |
@@ -632,6 +656,9 @@ All P0–P2 risks from the initial audit have been resolved:
 - **Streamed ground**: `reliefStream.ts` loads relief tiles on demand and hands each one to every thread that samples the ground (`addReliefSink`). Anything that samples real ground must first wait with `whenRelief`. Runways in `geo.ground` are levelled in `proceduralWorld.ts`.
 - **Live map** (`LiveMap.tsx`, `map.worker.ts`): OpenFreeMap tiles (zoom 14) become buildings through the same `cityBuilder.ts` as Algiers, and road ribbons (`roadBuilder.ts`). Ribbons are never drawn in the scene: `groundClip.ts` renders them into textures that follow the camera, and the terrain material reads those, so a road cannot float or flicker. Their channels are edge distance, paint, surface tone and pavement (`roadMaterials.ts`).
 - **Open data services** are called only from `openMap.ts`. They are free and have no guarantee: every failure must leave a flyable world. Keep the credit line in the HUD.
+- **Water** (`game/water/`): one opaque-looking sheet carries the refracted bed itself, so nothing depends on sorting. Use one shared node each for the copied scene colour and depth and call `.sample(uv)`: every new `viewportDepthTexture(uv)` copies the screen again and keeps the copy. `QUALITY.water` picks the tier; `low` (phones) has no screen copies and no ripples. The planar mirror draws the scene twice and is only for `ultra`. A material must never read a texture that it is being drawn into: lakes in the terrain use `lakeReflection`, which has no surroundings.
+- **Water bench**: `pnpm dev`, then `/water-lab` (`?preset=&light=&quality=&debug=&wind=&rain=`). Pages that end in `.dev.tsx` exist in development only (`pageExtensions` in `next.config.ts`).
+- **Place names**: `landmarks.ts` checks the height and line of sight of one place per frame, and re-chooses labels three times a second so that they do not flicker. `node scripts/algeria/landmarks.mjs <cache_dir>` rebuilds the list from Wikidata. Military places stay out of it, and out of `mapNames.ts`.
 - **Places**: `node scripts/algeria/places.mjs <cache_dir>` rebuilds `lib/algeria.json` from Wikipedia's airport list and OpenStreetMap. Military and closed airfields stay out.
 - **Phone frame rate**: draw calls cost the most there, then lights. `aircraftMesh.ts` joins plain paints into one mesh; `QUALITY.light` has no aircraft lamps and no near shadow map. `adaptiveResolution.ts` lowers resolution first and then `sceneDetail()`, which scales viewing distances: multiply new ranges by it. No `backdrop-blur` over the running game.
 - **Rebuilding Algiers**: `python scripts/algiers/fetch.py <data_dir>`, then `node scripts/algiers/bake.mjs <data_dir>` and open http://127.0.0.1:4180 in a browser, `scripts/blender/facades.py -- <out_dir>` for the facade sheet (ship its alpha as `255 - alpha / 2`: a canvas loses the colour of transparent pixels). Raise the `?v=` of each changed file. Keep the OpenStreetMap and EOX credits on the front page and in `THIRD_PARTY_NOTICES.md`.

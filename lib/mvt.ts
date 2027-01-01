@@ -8,7 +8,7 @@ export interface MvtFeature {
   /** 1 = points, 2 = lines, 3 = polygons. */
   type: number;
   tags: Record<string, MvtValue>;
-  /** One x, y list per line or ring. Rings are open: the first point is not repeated. */
+  /** One x, y list per point, line or ring. Rings are open: the first point is not repeated. */
   parts: Int32Array[];
 }
 
@@ -72,13 +72,14 @@ function readValue(r: Reader, end: number): MvtValue {
   return out;
 }
 
-function readGeometry(r: Reader, end: number, closed: boolean): Int32Array[] {
+/** `least` is the number of values below which a part is no shape of its type. */
+function readGeometry(r: Reader, end: number, least: number): Int32Array[] {
   const parts: Int32Array[] = [];
   let points: number[] = [];
   let x = 0;
   let y = 0;
   const flush = () => {
-    if (points.length >= (closed ? 6 : 4)) parts.push(Int32Array.from(points));
+    if (points.length >= least) parts.push(Int32Array.from(points));
     points = [];
   };
   while (r.at < end) {
@@ -145,7 +146,7 @@ export function readTile<L extends string>(bytes: Uint8Array, wanted: readonly L
           return true;
         });
         r.at = shape[0];
-        feature.parts = readGeometry(r, shape[1], feature.type === 3);
+        feature.parts = readGeometry(r, shape[1], feature.type * 2);
         if (extent !== 4096) {
           for (const p of feature.parts) for (let i = 0; i < p.length; i++) p[i] *= 4096 / extent;
         }

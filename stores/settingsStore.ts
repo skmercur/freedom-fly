@@ -21,6 +21,8 @@ interface PersistedSettings {
   flightAssist: boolean;
   /** Control tower on the radio, spoken and as captions. */
   towerRadio: boolean;
+  /** Names of towns and landmarks over the landscape. */
+  placeNames: boolean;
   windLevel: WindLevel;
   lights: LightMode;
   /** Takes effect when the page is loaded again. */
@@ -34,6 +36,7 @@ const DEFAULTS: PersistedSettings = {
   mouseSteering: true,
   flightAssist: true,
   towerRadio: true,
+  placeNames: true,
   windLevel: "light",
   lights: "all",
   graphics: "auto",
@@ -46,6 +49,7 @@ interface SettingsState extends PersistedSettings {
   toggleMouseSteering: () => void;
   toggleFlightAssist: () => void;
   toggleTowerRadio: () => void;
+  togglePlaceNames: () => void;
   setWindLevel: (level: WindLevel) => void;
   cycleWind: () => void;
   setLights: (mode: LightMode) => void;
@@ -100,6 +104,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const towerRadio = !get().towerRadio;
     set({ towerRadio });
     persist({ ...get(), towerRadio });
+  },
+
+  togglePlaceNames: () => {
+    const placeNames = !get().placeNames;
+    set({ placeNames });
+    persist({ ...get(), placeNames });
   },
 
   setWindLevel: (windLevel) => {

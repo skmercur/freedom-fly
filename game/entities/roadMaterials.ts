@@ -18,6 +18,11 @@ function ribbon() {
   return { across, along: lane.y, d0: lane.z, d1: lane.w, half, style: round(kind.y), lanes: round(kind.z), oneway: kind.w, tone: look.x, cap, walk: look.z, crossing: look.w, edge: half.sub(reach) };
 }
 
+/** Value of the edge channel in inland water: below that of any road's surroundings. */
+export const WATER_EDGE = 0.12;
+/** Alpha of the far ground's picture where there is water. */
+export const WATER_ALPHA = 0.3;
+
 const is = (style: Node<"float">, value: number) => step(abs(style.sub(value)), 0.5);
 
 /**
@@ -82,12 +87,13 @@ export function createRoadMaterial(texel: Node<"float">): MeshBasicNodeMaterial 
     const inside = clamp(r.edge.div(texel).add(0.5), 0, 1);
     // Tyres darken two tracks per lane.
     const tracks = smoothstep(0.35, 0, abs(abs(fract(u).sub(0.5)).mul(laneWidth).sub(0.85))).mul(max(highway, street)).mul(0.12);
-    return vec4(
+    const wet = is(r.style, RoadStyle.WATER).toVar();
+    return mix(vec4(
       r.edge.div(EDGE_RANGE * 2).add(0.5),
       paint,
       r.tone.mul(tracks.add(0.88)).mul(inside),
       r.walk.mul(clamp(r.edge.add(2.4).div(texel).add(0.5), 0, 1)),
-    );
+    ), vec4(WATER_EDGE, 0, 0, 0), wet);
   })();
   return mat;
 }
@@ -100,7 +106,17 @@ export function createRoadOverlay(texel: Node<"float">): MeshBasicNodeMaterial {
     const inside = clamp(r.edge.div(texel).add(0.5), 0, 1).mul(min(r.half.mul(2).div(texel).add(0.25), 1));
     const dirt = vec3(0.66, 0.58, 0.47);
     const asphalt = vec3(0.47, 0.465, 0.46);
-    return vec4(mix(dirt, asphalt, step(0.3, r.tone)), inside.mul(mix(float(0.45), float(0.85), step(0.3, r.tone))));
+    return vec4(mix(dirt, asphalt, step(0.3, r.tone)), inside.mul(mix(float(0.45), float(0.85), step(0.3, r.tone))).mul(is(r.style, RoadStyle.WATER).oneMinus()));
+  })();
+  return mat;
+}
+
+/** Inland water in the same picture, drawn before the roads: only its alpha counts. */
+export function createWaterOverlay(): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.NoBlending });
+  mat.fragmentNode = Fn(() => {
+    is(ribbon().style, RoadStyle.WATER).lessThan(0.5).discard();
+    return vec4(vec3(WATER_ALPHA * 0.2), WATER_ALPHA);
   })();
   return mat;
 }

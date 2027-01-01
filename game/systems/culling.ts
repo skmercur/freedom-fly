@@ -98,7 +98,7 @@ class WorldCuller {
   }
 
   /** True if terrain blocks the sightline from the camera to one point. */
-  private sightlineBlocked(x: number, y: number, z: number): boolean {
+  sightlineBlocked(x: number, y: number, z: number): boolean {
     const dx = x - _camPos.x;
     const dy = y - _camPos.y;
     const dz = z - _camPos.z;
