@@ -22,7 +22,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - **WebGPU-First Rendering with WebGL2 Fallback**: Three.js `WebGPURenderer` mounted via React Three Fiber, falling back automatically to WebGL2 when `navigator.gpu` is absent.
 - **Endless Procedural World & Collision**: One analytical height function (`proceduralWorld.ts`) is the source for a quadtree terrain built in web workers, a river, scattered forest and rocks, and all ground collision. The home airfield (`airfield.glb`) adds a BVH ground collider. Tree collision uses the same scatter data the forest is drawn from.
 - **Multi-Source Input & Zero-Re-render Runtime**: Keyboard (QWERTY + AZERTY), gamepad, mouse steering + right-click free-look, and mobile touch controls fused into a non-reactive input bus; per-frame game state lives in module singletons outside React.
-- **Procedural Audio & Static Deployment**: 100% Web Audio API synthesized engine, wind, music, and SFX; built as a Next.js 16 static export (`output: "export"` → `out/`) deployed on Netlify with no backend server.
+- **Procedural Audio & Static Deployment**: 100% Web Audio API synthesized engine, wind, music, and SFX; built as a Next.js 16 static export (`output: "export"` → `out/`) deployed on Cloudflare Pages with no backend server.
 
 ---
 
@@ -39,7 +39,7 @@ This section distinguishes **what is currently implemented in the repository** f
 | **3D Asset Pipeline** | GLB models in `public/models/` compressed with `gltf-transform` (`EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp`), decoded by `GLTFLoader` + `MeshoptDecoder`. Raw sources in `assets/`. | **Blender** for all 3D authoring → **GLB/glTF 2.0** interchange supporting skeletal animation, morph targets, and PBR. Optimize with **Meshopt** (preferred for runtime decode speed) or **Draco** where appropriate, and **KTX2** (BasisU) / WebP for textures. |
 | **UI & State** | **React 19.2.4**, **Tailwind CSS 4**, **Framer Motion 12**, **Zustand 5** (`gameStore`, `settingsStore`). HUD updates via direct DOM refs in `requestAnimationFrame`. | TypeScript UI architecture. React is already established for menus, settings, and HUD overlays — keep it strictly decoupled from the 3D render loop and hot-path simulation state. |
 | **Audio** | Procedural **Web Audio API** synthesizer (`lib/audio.ts`). | Keep audio decoupled from rendering and UI; support procedural synth and streamed audio buffers behind the `AudioEngine` boundary. |
-| **Backend & Multiplayer** | **None.** 100% client-side static export deployed to Netlify (`netlify.toml`). | When server-side features (multiplayer, accounts, leaderboards, cloud saves) are required, implement an **authoritative Rust backend** with persistent storage and secure transport (TLS/WSS/WebTransport). |
+| **Backend & Multiplayer** | **None.** 100% client-side static export deployed to Cloudflare Pages, which builds every push to `master` (`pnpm build` → `out/`). Response headers: `public/_headers`. | When server-side features (multiplayer, accounts, leaderboards, cloud saves) are required, implement an **authoritative Rust backend** with persistent storage and secure transport (TLS/WSS/WebTransport). |
 
 > [!IMPORTANT]
 > **Unused Dependencies Currently in `package.json`**: `@react-three/postprocessing` and `postprocessing` are installed in `package.json` but imported nowhere in the codebase. Do not wire WebGL-only postprocessing passes onto `WebGPURenderer` without verifying WebGPU compatibility and frame-budget cost; remove them when cleaning up dependencies.
@@ -260,7 +260,7 @@ freedom-fly/
 │   ├── models/                  # Runtime GLBs: cessna, airfield, trees, rocks
 │   └── *.png, *.svg, site.webmanifest
 ├── next.config.ts               # `output: "export"` + pinned `turbopack.root`
-├── netlify.toml                 # Netlify build (`pnpm build` → `out/`) + immutable model caching
+├── netlify.toml                 # Previous host: Netlify build (`pnpm build` → `out/`) + immutable model caching
 ├── eslint.config.mjs            # ESLint 9 flat config (`eslint-config-next` core-web-vitals + ts)
 ├── tsconfig.json                # Strict TS, `@/*` and `@assets/*` path aliases
 └── CLAUDE.md                    # Imports `@AGENTS.md`
@@ -524,7 +524,7 @@ When adding or modifying logic, establish and maintain the following test pyrami
 
 ## 11. Build, Run & Verification Commands
 
-> **Package manager**: `pnpm` (locked by `pnpm-lock.yaml` and used in `netlify.toml`).
+> **Package manager**: `pnpm` (locked by `pnpm-lock.yaml`; the Cloudflare Pages project pins its version in `PNPM_VERSION`).
 > **Runtime**: Node.js `18.18+` (Next.js 16 requirement; `@types/node` 20).
 
 | Command | Purpose |
@@ -536,7 +536,7 @@ When adding or modifying logic, establish and maintain the following test pyrami
 | `pnpm test` | Run Vitest: `tests/engine.test.ts` (units) and `tests/gameplay.test.ts` (whole flights on real Rapier) |
 | `pnpm validate:assets` | Validate shipped GLB compression, quantization, LODs, trim sheets & impostors |
 | `node scripts/atc-voice.mjs --voice "<name>"` | Record new or changed tower phrases with the ElevenLabs CLI (`elevenlabs auth login` first; spends credits; `--dry-run` shows the cost) |
-| `pnpm build` | Build static export into `out/` (same command run by Netlify) |
+| `pnpm build` | Build static export into `out/` (same command run by Cloudflare Pages) |
 | `pnpm start` | Note: `next start` does **not** serve `output: "export"` builds; serve `out/` with a static server (e.g., `pnpm dlx serve out`) to verify the production export locally |
 
 ### Static Export Rules (`next.config.ts`)
