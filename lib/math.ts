@@ -20,16 +20,3 @@ export const damp = (
 
 export const randRange = (min: number, max: number): number =>
   min + Math.random() * (max - min);
-
-export const randInt = (min: number, max: number): number =>
-  Math.floor(randRange(min, max + 1));
-
-/** Pick a key from a { key: weight } map using weighted random. */
-export const weightedPick = (weights: Record<string, number>): string => {
-  const total = Object.values(weights).reduce((s, w) => s + w, 0);
-  let r = Math.random() * total;
-  for (const [key, w] of Object.entries(weights)) {
-    if ((r -= w) <= 0) return key;
-  }
-  return Object.keys(weights)[0];
-};

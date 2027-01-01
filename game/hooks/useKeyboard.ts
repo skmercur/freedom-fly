@@ -2,7 +2,8 @@
 
 import { useEffect } from "react";
 import { setKeyboardAxes, setThrottleTarget } from "@/game/systems/input";
-import { extendFlaps, retractFlaps } from "@/game/systems/flight";
+import { extendFlaps, retractFlaps, toggleGear } from "@/game/systems/flight";
+import { toggleLandingLights } from "@/game/effects/AircraftLights";
 import { useGameStore } from "@/stores/gameStore";
 
 /**
@@ -31,7 +32,6 @@ const THROTTLE_PRESETS: Record<string, number> = {
   "4": 1,
 };
 
-/** Normalize a KeyboardEvent to a lowercase label token. */
 const token = (e: KeyboardEvent) => e.key.toLowerCase();
 
 export function useKeyboard(): void {
@@ -58,28 +58,44 @@ export function useKeyboard(): void {
 
     const onKeyDown = (e: KeyboardEvent) => {
       const k = token(e);
+      const store = useGameStore.getState();
+
       if (k === "escape") {
         e.preventDefault();
-        const store = useGameStore.getState();
         if (store.phase === "flying") store.pause();
         else if (store.phase === "paused") store.resume();
         else if (store.phase === "settings") store.toMenu();
         return;
       }
+
       if (e.repeat) return;
-      if (k in THROTTLE_PRESETS) {
-        setThrottleTarget(THROTTLE_PRESETS[k]);
-        return;
+
+      // Guard discrete flight shortcuts so they never fire while paused/in menus.
+      if (store.phase === "flying") {
+        if (k in THROTTLE_PRESETS) {
+          setThrottleTarget(THROTTLE_PRESETS[k]);
+          return;
+        }
+        if (k === "f") {
+          extendFlaps();
+          return;
+        }
+        if (k === "g") {
+          retractFlaps();
+          return;
+        }
+        if (k === "l") {
+          toggleLandingLights();
+          return;
+        }
+        if (k === "u") {
+          toggleGear();
+          return;
+        }
       }
-      if (k === "f") {
-        extendFlaps();
-        return;
-      }
-      if (k === "g") {
-        retractFlaps();
-        return;
-      }
-      if (k.startsWith("arrow")) e.preventDefault(); // stop page scroll
+
+      // Elsewhere the arrows must keep scrolling the page.
+      if (k.startsWith("arrow") && store.phase === "flying") e.preventDefault();
       pressed.add(k);
       recompute();
     };
@@ -89,7 +105,6 @@ export function useKeyboard(): void {
       recompute();
     };
 
-    // Release everything when the tab loses focus so the craft doesn't drift.
     const onBlur = () => {
       pressed.clear();
       recompute();

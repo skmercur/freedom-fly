@@ -7,6 +7,7 @@ import { useGameStore } from "@/stores/gameStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useKeyboard } from "@/game/hooks/useKeyboard";
 import { GameUI } from "@/game/ui/GameUI";
+import { terrainReady } from "@/game/systems/terrain";
 import { audio } from "@/lib/audio";
 
 /**
@@ -46,12 +47,14 @@ export function GameShell() {
   }, []);
   useEffect(() => {
     if (phase !== "loading") return;
-    const ready = total > 0 && progress >= 100 && !active;
-    const wait = ready
-      ? Math.max(400, 1200 - (Date.now() - bootAt.current))
-      : 20000;
-    const id = setTimeout(toMenu, wait);
-    return () => clearTimeout(id);
+    const downloaded = total > 0 && progress >= 100 && !active;
+    // Downloads finish before the workers have built the first terrain tiles.
+    const id = setInterval(() => {
+      const elapsed = Date.now() - bootAt.current;
+      const ready = downloaded && terrainReady() && elapsed > 1200;
+      if (ready || elapsed > 25000) toMenu();
+    }, 150);
+    return () => clearInterval(id);
   }, [phase, active, progress, total, toMenu]);
 
   // AudioContext can only start after a user gesture — unlock on first input.

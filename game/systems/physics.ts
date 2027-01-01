@@ -4,23 +4,20 @@ import {
   INERTIA_PITCH,
   INERTIA_ROLL,
   INERTIA_YAW,
+  PHYSICS_FIXED_DT,
 } from "@/lib/constants";
 
 /**
- * Rapier physics backend.
+ * Rapier physics backend (fixed timestep).
  *
- * The aircraft is a single dynamic rigid body — no colliders. Terrain contact
- * stays with the game's ground probes (`FlightRig`), because the world is
- * endless and wraps around the camera, which a Rapier heightfield cannot do.
- * What Rapier owns is the 6-DoF dynamics: force/torque accumulation, gravity,
- * semi-implicit integration and the inertia tensor (including the gyroscopic
- * coupling the hand-rolled integrator didn't have).
+ * The aircraft is a single dynamic rigid body — no colliders. Ground contact
+ * combines O(1) analytical procedural terrain height queries with BVH-accelerated
+ * runway/structure raycasts.
  *
- * The aero model is normalised (unit mass, unit wing area), so the body's mass
- * is 1 and the INERTIA_* tuning constants double as its principal moments.
- *
- * Like the flight state, this lives outside React: the WASM module and the
- * world are module singletons, stepped once per frame from `stepFlight`.
+ * What Rapier owns is deterministic 6-DoF dynamics at a fixed timestep
+ * (`PHYSICS_FIXED_DT = 1/60 s`): force/torque accumulation, gravity,
+ * semi-implicit integration, and the full 3D inertia tensor with gyroscopic
+ * coupling.
  */
 let world: RAPIER.World | null = null;
 let body: RAPIER.RigidBody | null = null;
@@ -31,8 +28,8 @@ export function physicsReady(): boolean {
 }
 
 /**
- * Load the Rapier WASM module and create the world + aircraft body at the
- * given spawn transform. Safe to call once; later calls are no-ops.
+ * Load the Rapier WASM module and create the fixed-step world + aircraft body.
+ * Safe to call multiple times; subsequent calls are no-ops.
  */
 export async function initPhysics(
   position: { x: number; y: number; z: number },
@@ -41,6 +38,7 @@ export async function initPhysics(
   if (body) return;
   await RAPIER.init();
   world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
+  world.timestep = PHYSICS_FIXED_DT;
   body = world.createRigidBody(
     RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(position.x, position.y, position.z)
@@ -58,11 +56,10 @@ export async function initPhysics(
 }
 
 /**
- * Apply this frame's aerodynamic force and torque (both world space) and
- * advance the world by `dt` seconds. Gravity is added by the world itself.
+ * Apply this fixed substep's aerodynamic force and torque (both world space)
+ * and advance Rapier by one exact fixed timestep (`PHYSICS_FIXED_DT`).
  */
-export function stepBody(
-  dt: number,
+export function stepBodyFixed(
   force: { x: number; y: number; z: number },
   torque: { x: number; y: number; z: number },
 ): void {
@@ -71,15 +68,11 @@ export function stepBody(
   body.resetTorques(true);
   body.addForce(force, true);
   body.addTorque(torque, true);
-  world.timestep = dt;
+  world.timestep = PHYSICS_FIXED_DT;
   world.step();
 }
 
-/**
- * Copy the body's transform and velocities into the flight state. Rapier
- * stores angular velocity in world space; it is converted to body rates here
- * because the aero model reasons in the body frame.
- */
+/** Copy the body's transform and velocities into the flight state. */
 export function readBodyState(state: {
   position: { x: number; y: number; z: number };
   quaternion: { x: number; y: number; z: number; w: number };

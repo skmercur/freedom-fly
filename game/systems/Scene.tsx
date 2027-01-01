@@ -1,29 +1,57 @@
 "use client";
 
+import { useEffect } from "react";
+import { useFrame } from "@react-three/fiber";
 import { Environment } from "@/game/effects/Environment";
 import { Clouds } from "@/game/effects/Clouds";
 import { CrashBurst } from "@/game/effects/CrashBurst";
 import { Terrain } from "@/game/entities/Terrain";
-import { Landmarks } from "@/game/entities/Landmarks";
+import { RiverWater } from "@/game/entities/RiverWater";
+import { Scenery } from "@/game/entities/Scenery";
 import { Runway } from "@/game/entities/Runway";
 import { FlightRig } from "@/game/systems/FlightRig";
+import {
+  FrameStage,
+  registerFrameTask,
+  runFramePipeline,
+} from "@/game/systems/frameLoop";
+import { worldCuller } from "@/game/systems/culling";
+import { applyDevView, installDevProbe } from "@/game/systems/devProbe";
+
+const DEV = process.env.NODE_ENV !== "production";
 
 /**
- * The full scene graph rendered inside the Canvas.
+ * Root R3F scene graph and single deterministic frame-loop driver.
  *
- * Sky + lights, the terrain to fly over, the FlightRig — which owns the
- * aircraft, steps the flight physics and drives the chase camera every frame —
- * and the one-shot crash debris burst.
+ * All per-frame updates run through `runFramePipeline` in strict stage order:
+ *   1. SIM (FlightRig: input, fixed-step physics, camera)
+ *   2. WORLD (worldCuller frustum/occlusion init → Terrain, Runway, Scenery, Clouds)
+ *   3. ENVIRONMENT (SkyDome, Sun, tracking Shadow Light — zero 1-frame lag!)
+ *   4. EFFECTS (Aircraft engine/propeller/LOD, CrashBurst)
  */
 export function Scene() {
+  // Always update the camera frustum & culling stats at the start of WORLD
+  useEffect(() => {
+    if (DEV) installDevProbe();
+    return registerFrameTask(FrameStage.WORLD, (state) => {
+      if (DEV) applyDevView(state);
+      worldCuller.beginFrame(state.camera);
+    });
+  }, []);
+
+  useFrame((state, delta) => {
+    runFramePipeline(state, delta);
+  });
+
   return (
     <>
-      <Environment />
-      <Terrain />
-      <Landmarks />
-      <Runway />
-      <Clouds />
       <FlightRig />
+      <Terrain />
+      <RiverWater />
+      <Runway />
+      <Scenery />
+      <Clouds />
+      <Environment />
       <CrashBurst />
     </>
   );

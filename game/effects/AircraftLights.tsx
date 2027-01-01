@@ -1,0 +1,315 @@
+import * as THREE from "three";
+import { flight } from "@/game/systems/flight";
+
+/**
+ * Realistic Aviation Exterior & Cockpit Lighting System.
+ *
+ * Reads exact socket positions authored in Blender (`LIGHT_*` nodes inside
+ * `cessna.glb`) and attaches 100% WebGPU/WebGL2-compatible dynamic lights,
+ * additive optical starburst flares, and volumetric landing-light cones:
+ *   - Steady Port Red / Starboard Green / Tail White navigation lights
+ *   - Authentic FAA double-flash Xenon wingtip strobes + wing glint flash
+ *   - Rotating crimson anti-collision beacon atop the vertical stabilizer
+ *   - Toggleable (`L` key) warm LED Landing & Taxi headlamps + volumetric cones
+ *     + forward-aiming SpotLight illuminating the runway on approach
+ *   - Subtle cyan-warm cockpit avionics interior glow
+ */
+
+let landingLightsEnabled = true;
+
+export function toggleLandingLights(): boolean {
+  landingLightsEnabled = !landingLightsEnabled;
+  return landingLightsEnabled;
+}
+
+export function areLandingLightsEnabled(): boolean {
+  return landingLightsEnabled;
+}
+
+/**
+ * FAA double-flash xenon strobe envelope in [0..1] for elapsed time `t` (s).
+ * Cycle: 1.25 s → two sharp 55 ms pulses separated by 75 ms.
+ */
+export function evaluateStrobePulse(t: number): number {
+  const phase = ((t % 1.25) + 1.25) % 1.25;
+  if (phase < 0.055) {
+    return Math.sin((phase / 0.055) * Math.PI);
+  }
+  if (phase >= 0.13 && phase < 0.185) {
+    return Math.sin(((phase - 0.13) / 0.055) * Math.PI);
+  }
+  return 0;
+}
+
+/** Smooth rotating anti-collision beacon pulse (~1.05 Hz) in [0..1]. */
+export function evaluateBeaconPulse(t: number): number {
+  const s = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 1.05);
+  return Math.pow(s, 3.6);
+}
+
+/** Procedural HDR-like lens flare + subtle 4-point starburst CanvasTexture. */
+function makeFlareTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const c = size / 2;
+
+  // Soft outer atmospheric halo
+  const halo = ctx.createRadialGradient(c, c, 0, c, c, c);
+  halo.addColorStop(0.0, "rgba(255,255,255,1.0)");
+  halo.addColorStop(0.14, "rgba(255,255,255,0.85)");
+  halo.addColorStop(0.32, "rgba(255,255,255,0.28)");
+  halo.addColorStop(0.65, "rgba(255,255,255,0.06)");
+  halo.addColorStop(1.0, "rgba(255,255,255,0.0)");
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, size, size);
+
+  // Crisp optical starburst streaks (horizontal + vertical)
+  ctx.save();
+  ctx.translate(c, c);
+  for (let a = 0; a < 2; a++) {
+    ctx.rotate((a * Math.PI) / 2);
+    const g = ctx.createLinearGradient(-c, 0, c, 0);
+    g.addColorStop(0, "rgba(255,255,255,0)");
+    g.addColorStop(0.38, "rgba(255,255,255,0.18)");
+    g.addColorStop(0.5, "rgba(255,255,255,0.92)");
+    g.addColorStop(0.62, "rgba(255,255,255,0.18)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(-c, -3, size, 6);
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Longitudinal fade texture for additive volumetric landing-light cones. */
+function makeBeamTexture(): THREE.CanvasTexture {
+  const w = 64;
+  const h = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d")!;
+  // Top (v=1, apex at lamp) bright → Bottom (v=0, far tip) fades to 0
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0.0, "rgba(255,248,225,0.42)");
+  g.addColorStop(0.22, "rgba(255,244,215,0.20)");
+  g.addColorStop(0.65, "rgba(255,240,210,0.05)");
+  g.addColorStop(1.0, "rgba(255,240,210,0.0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export interface AircraftLightsRig {
+  group: THREE.Group;
+  update: (dt: number) => void;
+  dispose: () => void;
+}
+
+function socketPos(
+  root: THREE.Object3D,
+  name: string,
+  fallback: [number, number, number],
+): THREE.Vector3 {
+  const obj = root.getObjectByName(name);
+  if (obj) {
+    obj.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    v.copy(obj.position);
+    return v;
+  }
+  return new THREE.Vector3(...fallback);
+}
+
+/**
+ * Build and attach the full aviation lighting rig onto an aircraft container.
+ */
+export function createAircraftLights(root: THREE.Object3D): AircraftLightsRig {
+  const group = new THREE.Group();
+  group.name = "AircraftAviationLights";
+
+  const flareTex = makeFlareTexture();
+  const beamTex = makeBeamTexture();
+  const ownedGeos: THREE.BufferGeometry[] = [];
+  const ownedMats: THREE.Material[] = [];
+
+  const makeFlare = (
+    pos: THREE.Vector3,
+    color: string,
+    scale: number,
+    opacity = 0.95,
+  ) => {
+    const mat = new THREE.SpriteMaterial({
+      map: flareTex,
+      color,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
+    ownedMats.push(mat);
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.copy(pos);
+    sprite.scale.set(scale, scale, 1);
+    group.add(sprite);
+    return { sprite, mat };
+  };
+
+  // Resolve exact Blender socket positions (glTF Y-up, -Z forward!)
+  const pNavPort = socketPos(root, "LIGHT_Nav_Port", [-5.06, 1.01, -0.82]);
+  const pNavStbd = socketPos(root, "LIGHT_Nav_Starboard", [5.06, 1.01, -0.82]);
+  const pStrobeL = socketPos(root, "LIGHT_Strobe_Left", [-5.07, 1.01, -0.64]);
+  const pStrobeR = socketPos(root, "LIGHT_Strobe_Right", [5.07, 1.01, -0.64]);
+  const pNavTail = socketPos(root, "LIGHT_Nav_Tail", [0, 0.25, 4.18]);
+  const pBeacon = socketPos(root, "LIGHT_Beacon_Top", [0, 2.03, 3.72]);
+  const pLandingL = socketPos(root, "LIGHT_Landing_Left", [-1.96, 0.84, -1.26]);
+  const pTaxiR = socketPos(root, "LIGHT_Taxi_Right", [1.96, 0.84, -1.26]);
+  const pCockpit = socketPos(root, "LIGHT_Cockpit", [0, 0.34, -0.85]);
+
+  // 1. Steady Navigation Lights (Port Red, Starboard Green, Tail White)
+  makeFlare(pNavPort, "#ff2218", 0.42, 0.8);
+  makeFlare(pNavStbd, "#18ff4c", 0.42, 0.8);
+  makeFlare(pNavTail, "#fff7e0", 0.3, 0.7);
+
+  const portLight = new THREE.PointLight("#ff261a", 2.2, 8, 2);
+  portLight.position.copy(pNavPort);
+  group.add(portLight);
+
+  const stbdLight = new THREE.PointLight("#1aff52", 2.2, 8, 2);
+  stbdLight.position.copy(pNavStbd);
+  group.add(stbdLight);
+
+  // 2. Wingtip Xenon Double-Flash Strobes
+  const strobeFlareL = makeFlare(pStrobeL, "#eef8ff", 0.01, 0);
+  const strobeFlareR = makeFlare(pStrobeR, "#eef8ff", 0.01, 0);
+  const strobeFlashLight = new THREE.PointLight("#e6f4ff", 0, 18, 2);
+  strobeFlashLight.position.set(0, 1.2, -0.6);
+  group.add(strobeFlashLight);
+
+  // 3. Top Tail Rotating Red Anti-Collision Beacon
+  const beaconFlare = makeFlare(pBeacon, "#ff1c14", 1.2, 0.2);
+  const beaconLight = new THREE.PointLight("#ff1e14", 0, 11, 2);
+  beaconLight.position.copy(pBeacon);
+  group.add(beaconLight);
+
+  // 4. Landing & Taxi Headlights (Flares + Volumetric Cones + Runway SpotLight!)
+  const landFlareL = makeFlare(pLandingL, "#fff4d8", 0.7, 0.8);
+  const landFlareR = makeFlare(pTaxiR, "#fff4d8", 0.6, 0.72);
+
+  // Volumetric additive light cones pointing forward along -Z (pitched down -4°)
+  const coneLen = 26;
+  const coneGeo = new THREE.ConeGeometry(4.4, coneLen, 20, 1, true);
+  // ConeGeometry apex is at +Y/2, base at -Y/2 → rotate +90° X so apex is at origin and beam extends along -Z!
+  coneGeo.translate(0, -coneLen * 0.5, 0);
+  coneGeo.rotateX(Math.PI / 2);
+  ownedGeos.push(coneGeo);
+
+  const coneMat = new THREE.MeshBasicMaterial({
+    map: beamTex,
+    color: "#fff4d4",
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    toneMapped: false,
+  });
+  ownedMats.push(coneMat);
+
+  const beamL = new THREE.Mesh(coneGeo, coneMat);
+  beamL.position.copy(pLandingL);
+  beamL.rotation.x = -0.065; // slightly nose-down for runway glidepath
+  group.add(beamL);
+
+  const beamR = new THREE.Mesh(coneGeo, coneMat);
+  beamR.position.copy(pTaxiR);
+  beamR.rotation.x = -0.085;
+  beamR.scale.set(0.88, 0.88, 0.85);
+  group.add(beamR);
+
+  // Forward SpotLight illuminating the runway deck, markings, and hangar on approach!
+  const spotTarget = new THREE.Object3D();
+  spotTarget.position.set(0, -5.5, -55);
+  group.add(spotTarget);
+
+  const landingSpot = new THREE.SpotLight(
+    "#fff4d6",
+    60,
+    180,
+    Math.PI / 6.5,
+    0.55,
+    1.5,
+  );
+  landingSpot.position.set(0, 0.84, -1.35);
+  landingSpot.target = spotTarget;
+  group.add(landingSpot);
+
+  // 5. Soft Cockpit Avionics Interior Glow
+  const cockpitLight = new THREE.PointLight("#4dc8ff", 1.1, 3.2, 2);
+  cockpitLight.position.copy(pCockpit);
+  group.add(cockpitLight);
+
+  let clock = 0;
+
+  const update = (dt: number) => {
+    clock += dt;
+
+    // Wingtip double-flash xenon strobe
+    const strobe = evaluateStrobePulse(clock);
+    const strobeScale = 0.12 + strobe * 1.5;
+    strobeFlareL.sprite.scale.set(strobeScale, strobeScale, 1);
+    strobeFlareR.sprite.scale.set(strobeScale, strobeScale, 1);
+    strobeFlareL.mat.opacity = strobe * 0.98;
+    strobeFlareR.mat.opacity = strobe * 0.98;
+    strobeFlashLight.intensity = strobe * 14;
+
+    // Rotating tail anti-collision red beacon
+    const beacon = evaluateBeaconPulse(clock);
+    const bScale = 0.2 + beacon * 0.75;
+    beaconFlare.sprite.scale.set(bScale, bScale, 1);
+    beaconFlare.mat.opacity = 0.16 + beacon * 0.84;
+    beaconLight.intensity = 0.35 + beacon * 6.5;
+
+    // Landing & taxi headlights (intensify volumetric glow near the runway/ground)
+    const on = landingLightsEnabled;
+    const lowAltBoost = Math.max(0, 1 - flight.altitude / 160);
+    landFlareL.sprite.visible = on;
+    landFlareR.sprite.visible = on;
+    beamL.visible = on;
+    beamR.visible = on;
+    if (on) {
+      // Beams barely register in daylight; only hint at them near the ground.
+      coneMat.opacity = lowAltBoost * 0.03;
+      landingSpot.intensity = 22 + lowAltBoost * 115;
+    } else {
+      landingSpot.intensity = 0;
+    }
+  };
+
+  const dispose = () => {
+    for (const g of ownedGeos) g.dispose();
+    for (const m of ownedMats) m.dispose();
+    flareTex.dispose();
+    beamTex.dispose();
+    portLight.dispose();
+    stbdLight.dispose();
+    strobeFlashLight.dispose();
+    beaconLight.dispose();
+    landingSpot.dispose();
+    cockpitLight.dispose();
+  };
+
+  return { group, update, dispose };
+}

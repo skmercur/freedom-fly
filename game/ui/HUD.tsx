@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { flight } from "@/game/systems/flight";
 import { wind } from "@/game/systems/wind";
+import { homeBase } from "@/game/systems/homeBase";
+import { cullingStats } from "@/game/systems/culling";
 import { FLAP_NOTCH_DEG } from "@/lib/constants";
 
 /** World units are ~metres; convert for aviation-style instruments. */
@@ -12,7 +14,6 @@ const M_TO_FT = 3.28084;
 
 const _fwd = new THREE.Vector3();
 
-/** One instrument read-out (label + live value). */
 function Gauge({
   label,
   unit,
@@ -26,21 +27,21 @@ function Gauge({
 }) {
   return (
     <div className={align === "right" ? "text-right" : "text-left"}>
-      <div className="text-[10px] uppercase tracking-[0.2em] text-white/50">
+      <div className="text-[10px] uppercase tracking-[0.2em] text-white/85">
         {label}
       </div>
       <div className="font-mono text-3xl font-bold tabular-nums text-white drop-shadow">
         <span ref={valueRef}>0</span>
-        <span className="ml-1 text-sm font-medium text-white/50">{unit}</span>
+        <span className="ml-1 text-sm font-medium text-white/85">{unit}</span>
       </div>
     </div>
   );
 }
 
 /**
- * Flight instruments. Values are pushed straight from the non-reactive `flight`
- * state via a private requestAnimationFrame, so the numbers update every frame
- * with zero React re-renders.
+ * Flight instruments + lightweight live culling/LOD telemetry.
+ * Values are pushed straight from non-reactive singletons via direct DOM refs
+ * in requestAnimationFrame, incurring zero React re-renders.
  */
 export function HUD() {
   const speedRef = useRef<HTMLSpanElement>(null);
@@ -48,6 +49,7 @@ export function HUD() {
   const thrRef = useRef<HTMLSpanElement>(null);
   const gRef = useRef<HTMLSpanElement>(null);
   const flapsRef = useRef<HTMLSpanElement>(null);
+  const gearRef = useRef<HTMLSpanElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
   const windSpeedRef = useRef<HTMLSpanElement>(null);
   const windArrowRef = useRef<HTMLSpanElement>(null);
@@ -55,13 +57,17 @@ export function HUD() {
   const stressRef = useRef<HTMLDivElement>(null);
   const groundRef = useRef<HTMLDivElement>(null);
   const fpsRef = useRef<HTMLSpanElement>(null);
+  const vsRef = useRef<HTMLSpanElement>(null);
+  const homeArrowRef = useRef<HTMLSpanElement>(null);
+  const homeDistRef = useRef<HTMLSpanElement>(null);
+  const gearWarnRef = useRef<HTMLDivElement>(null);
+  const cullRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let raf = 0;
     let frames = 0;
     let fpsWindowStart = performance.now();
     const tick = () => {
-      // FPS over a rolling half-second window (per-frame numbers just flicker).
       frames++;
       const now = performance.now();
       if (now - fpsWindowStart >= 500) {
@@ -69,6 +75,9 @@ export function HUD() {
           fpsRef.current.textContent = Math.round(
             (frames * 1000) / (now - fpsWindowStart),
           ).toString();
+        if (cullRef.current) {
+          cullRef.current.textContent = `LOD ${cullingStats.lod0}/${cullingStats.lod1}/${cullingStats.lod2} · IMP ${cullingStats.impostors} · CULL F:${cullingStats.frustumCulled} O:${cullingStats.occlusionCulled}`;
+        }
         frames = 0;
         fpsWindowStart = now;
       }
@@ -88,17 +97,38 @@ export function HUD() {
       if (flapsRef.current)
         flapsRef.current.textContent =
           FLAP_NOTCH_DEG[flight.flapNotch].toString();
+      if (gearRef.current)
+        gearRef.current.textContent =
+          flight.gear > 0.95 ? "DN" : flight.gear < 0.05 ? "UP" : "TR";
       if (windSpeedRef.current)
         windSpeedRef.current.textContent = Math.round(
           wind.length() * MS_TO_KT,
         ).toString();
       if (windArrowRef.current) {
-        // Arrow shows where the wind blows *toward*, relative to the nose:
-        // straight up = tailwind, straight down = headwind.
-        _fwd.set(0, 0, -1).applyQuaternion(flight.quaternion);
+        _fwd.set(0, 0, -1).applyQuaternion(flight.renderQuaternion);
         const heading = Math.atan2(-_fwd.x, -_fwd.z);
         const windTo = Math.atan2(-wind.x, -wind.z);
         windArrowRef.current.style.transform = `rotate(${windTo - heading}rad)`;
+      }
+      if (vsRef.current)
+        vsRef.current.textContent = (
+          Math.round((flight.velocity.y * M_TO_FT * 60) / 50) * 50
+        ).toString();
+      if (homeArrowRef.current && homeDistRef.current) {
+        const dx = homeBase.x - flight.renderPosition.x;
+        const dz = homeBase.z - flight.renderPosition.z;
+        _fwd.set(0, 0, -1).applyQuaternion(flight.renderQuaternion);
+        const turn = Math.atan2(-_fwd.x, -_fwd.z) - Math.atan2(-dx, -dz);
+        homeArrowRef.current.style.transform = `rotate(${turn}rad)`;
+        homeDistRef.current.textContent = (Math.hypot(dx, dz) / 1000).toFixed(1);
+      }
+      if (gearWarnRef.current) {
+        const landing =
+          flight.gear < 0.95 &&
+          flight.altitude < 70 &&
+          flight.airspeed < 62 &&
+          flight.velocity.y < 1;
+        gearWarnRef.current.style.opacity = landing ? "1" : "0";
       }
       if (timeRef.current) {
         const t = Math.floor(flight.flightTime);
@@ -119,16 +149,16 @@ export function HUD() {
   }, []);
 
   return (
-    <div className="pointer-events-none absolute inset-0 p-5 sm:p-8">
+    <div className="pointer-events-none absolute inset-0 p-5 [text-shadow:0_1px_3px_rgb(0_0_0/0.75)] sm:p-8">
       {/* Top-left: flight time + wind */}
       <div className="absolute left-6 top-6 text-left">
-        <div className="text-[10px] uppercase tracking-[0.2em] text-white/50">
+        <div className="text-[10px] uppercase tracking-[0.2em] text-white/85">
           Flight time
         </div>
         <div className="font-mono text-xl font-bold tabular-nums text-white/85 drop-shadow">
           <span ref={timeRef}>0:00</span>
         </div>
-        <div className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/50">
+        <div className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/85">
           Wind
         </div>
         <div className="font-mono text-sm font-bold tabular-nums text-white/75 drop-shadow">
@@ -140,7 +170,17 @@ export function HUD() {
             ↑
           </span>
           <span ref={windSpeedRef}>0</span>
-          <span className="ml-1 font-medium text-white/50">kt</span>
+          <span className="ml-1 font-medium text-white/85">kt</span>
+        </div>
+        <div className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/85">
+          Airfield
+        </div>
+        <div className="font-mono text-sm font-bold tabular-nums text-white/75 drop-shadow">
+          <span ref={homeArrowRef} className="mr-1 inline-block">
+            ↑
+          </span>
+          <span ref={homeDistRef}>0</span>
+          <span className="ml-1 font-medium text-white/85">km</span>
         </div>
       </div>
 
@@ -151,26 +191,37 @@ export function HUD() {
         <Gauge label="Load" unit="g" valueRef={gRef} />
       </div>
 
-      {/* Bottom-right: flaps + altitude */}
+      {/* Bottom-right: gear + flaps + altitude */}
       <div className="absolute bottom-6 right-6 flex items-end gap-6">
+        <Gauge label="Gear" unit="" valueRef={gearRef} align="right" />
         <Gauge label="Flaps" unit="°" valueRef={flapsRef} align="right" />
-        <Gauge label="Altitude" unit="ft" valueRef={altRef} align="right" />
+        <Gauge label="Climb" unit="fpm" valueRef={vsRef} align="right" />
+        <Gauge label="Height" unit="ft" valueRef={altRef} align="right" />
       </div>
 
       {/* Center: stall warning */}
       <div
         ref={stallRef}
         style={{ opacity: 0, transition: "opacity 120ms" }}
-        className="absolute left-1/2 top-32 -translate-x-1/2 rounded-lg border border-red-400/40 bg-red-500/20 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-red-200 backdrop-blur"
+        className="absolute left-1/2 top-10 -translate-x-1/2 rounded-lg border border-red-400/40 bg-red-500/20 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-red-200 backdrop-blur"
       >
         Stall — lower the nose
+      </div>
+
+      {/* Center: gear-up warning on approach */}
+      <div
+        ref={gearWarnRef}
+        style={{ opacity: 0, transition: "opacity 120ms" }}
+        className="absolute left-1/2 top-24 -translate-x-1/2 rounded-lg bg-amber-950/70 px-4 py-1.5 text-sm font-bold text-amber-100"
+      >
+        Gear is up. Press U
       </div>
 
       {/* Center: airframe overstress warning */}
       <div
         ref={stressRef}
         style={{ opacity: 0, transition: "opacity 120ms" }}
-        className="absolute left-1/2 top-44 -translate-x-1/2 rounded-lg border border-amber-300/40 bg-amber-400/15 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-amber-100 backdrop-blur"
+        className="absolute left-1/2 top-36 -translate-x-1/2 rounded-lg border border-amber-300/40 bg-amber-400/15 px-4 py-1.5 text-sm font-bold uppercase tracking-widest text-amber-100 backdrop-blur"
       >
         Overstress — ease off
       </div>
@@ -181,23 +232,29 @@ export function HUD() {
         style={{ opacity: 0, transition: "opacity 200ms" }}
         className="absolute bottom-28 left-1/2 -translate-x-1/2 rounded-lg bg-black/30 px-4 py-1.5 text-xs uppercase tracking-widest text-white/70 backdrop-blur"
       >
-        On the ground — full throttle and pull up to take off
+        Full throttle (4), then pull up at 75 kt. Idle (1) brakes.
       </div>
 
-      {/* Top-right: fps + pilot + pause hint */}
+      {/* Top-right: fps + culling/LOD stats + pause hint */}
       <div className="absolute right-6 top-6 text-right">
-        <div className="font-mono text-xs tabular-nums text-white/50">
+        <div className="font-mono text-xs tabular-nums text-white/85">
           <span ref={fpsRef}>—</span>
-          <span className="ml-1 text-white/35">fps</span>
+          <span className="ml-1 text-white/85">fps</span>
         </div>
-        <div className="mt-1 text-[11px] uppercase tracking-widest text-white/40">
+        {process.env.NODE_ENV !== "production" && (
+          <div
+            ref={cullRef}
+            className="mt-0.5 font-mono text-[10px] tabular-nums text-white/70"
+          />
+        )}
+        <div className="mt-1 text-[11px] uppercase tracking-widest text-white/85">
           Esc — pause
         </div>
         <a
           href="https://github.com/skmercur/"
           target="_blank"
           rel="noreferrer"
-          className="pointer-events-auto mt-1 block text-[10px] tracking-widest text-white/30 transition hover:text-white/60"
+          className="pointer-events-auto mt-1 block text-[10px] tracking-widest text-white/85 transition hover:text-white/60"
         >
           Created by Sofiane KHOUDOUR
         </a>

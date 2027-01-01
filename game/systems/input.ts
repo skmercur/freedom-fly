@@ -30,15 +30,8 @@ const gamepad = zeroAxes();
 const stick = { pitch: 0, roll: 0 };
 const mouse = { pitch: 0, roll: 0, yaw: 0 };
 
-/**
- * Coordinated-turn factor: horizontal mouse movement banks AND feeds rudder in
- * the same direction, so aiming left rolls left and swings the nose left
- * together (a coordinated turn) instead of a flat skid. Yaw is a deliberately
- * weak axis in the aero model (YAW_RATE ≪ ROLL_RATE), so this rides high to
- * make the rudder actually felt on horizontal mouse move. Turn it down toward 0
- * for gentler rudder, up to 1 for full-authority rudder with the bank.
- */
-const MOUSE_RUDDER = 0.85;
+/** Horizontal mouse aim banks the wings and adds this much rudder with it. */
+const MOUSE_RUDDER = 0.2;
 
 /**
  * Absolute throttle request (0..1) from the touch slider or a preset key.

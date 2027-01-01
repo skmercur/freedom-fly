@@ -1,83 +1,125 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef } from "react";
-import { useFrame, useLoader } from "@react-three/fiber";
+import { Suspense, useEffect, useRef } from "react";
+import { useLoader } from "@react-three/fiber";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { addGroundCollider, removeGroundCollider } from "@/game/systems/terrain";
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
-import { RUNWAY_MODEL_URL, RUNWAY_ROTATION, RUNWAY_SIZE } from "@/lib/constants";
+import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
+import { worldCuller, VisibilityResult } from "@/game/systems/culling";
+import {
+  createBuildingMaterial,
+  createTarmacMaterial,
+} from "@/game/entities/airfieldMaterials";
+import {
+  AIRFIELD_ALBEDO_URL,
+  AIRFIELD_NORMAL_URL,
+  AIRFIELD_ORM_URL,
+  ASPHALT_ALBEDO_URL,
+  ASPHALT_NORMAL_URL,
+  CONCRETE_ALBEDO_URL,
+  RUNWAY_MODEL_URL,
+  RUNWAY_ROTATION,
+} from "@/lib/constants";
+
+const LOD1_DIST = 650;
+const LOD2_DIST = 1500;
 
 /**
- * The home airstrip, directly under the air-spawn point so there is always a
- * proper place to land and take off from.
- *
- * Placement has to wait for the terrain: the home base picks the flattest
- * patch of `terrain.glb` near the nominal point (see homeBase), and the strip
- * sits there with its deck flush on that ground. Once placed it registers as a
- * ground collider, which makes its surface landable — the probes return the
- * nearest hit from above, i.e. the runway deck rather than the terrain beneath.
+ * Home airfield: three LODs, each two draw calls (trim-sheeted buildings and
+ * tarmac), with ambient occlusion baked in Cycles. LOD0 doubles as the landable
+ * ground collider.
  */
 function RunwayModel() {
   const gltf = useLoader(GLTFLoader, RUNWAY_MODEL_URL, (loader) => {
     loader.setMeshoptDecoder(MeshoptDecoder);
   });
+  const maps = useLoader(THREE.TextureLoader, [
+    AIRFIELD_ALBEDO_URL,
+    AIRFIELD_NORMAL_URL,
+    AIRFIELD_ORM_URL,
+    ASPHALT_ALBEDO_URL,
+    ASPHALT_NORMAL_URL,
+    CONCRETE_ALBEDO_URL,
+  ]);
+  const holder = useRef<THREE.Group>(null);
 
-  const { object, bottomY } = useMemo(() => {
-    // Normalize like <GltfModel>: center on the origin, longest dimension
-    // scaled to RUNWAY_SIZE, then yaw the strip onto the world z axis.
+  useEffect(() => {
+    const h = holder.current;
+    if (!h) return;
+
+    resolveHomeBase();
+    // Clones leave the loader cache untouched and share the decoded images.
+    const textures = maps.map((t, i) => {
+      const c = t.clone();
+      const isColor = i === 0 || i === 3 || i === 5;
+      c.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      c.wrapS = c.wrapT = THREE.RepeatWrapping;
+      c.anisotropy = 8;
+      c.flipY = false;
+      c.needsUpdate = true;
+      return c;
+    });
+    const buildingMat = createBuildingMaterial(textures[0], textures[1], textures[2]);
+    const tarmacMat = createTarmacMaterial(textures[3], textures[4], textures[5]);
+
     const root = gltf.scene.clone(true);
-    const box = new THREE.Box3().setFromObject(root);
-    const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
-    const scale = RUNWAY_SIZE / (Math.max(size.x, size.y, size.z) || 1);
-    root.scale.setScalar(scale);
-    root.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
-    root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) mesh.receiveShadow = true;
+    const wrapper = new THREE.Group();
+    wrapper.rotation.set(...RUNWAY_ROTATION);
+    wrapper.position.set(homeBase.x, homeBase.ground, homeBase.z);
+    const lod = new THREE.LOD();
+    lod.autoUpdate = false;
+    wrapper.add(lod);
+
+    const tiers = [0, LOD1_DIST, LOD2_DIST].map((dist, i) => {
+      const tier = root.getObjectByName(`SM_Airfield_LOD${i}`);
+      if (!tier) throw new Error(`Airfield model is missing LOD${i}`);
+      tier.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        let named: THREE.Object3D | null = m;
+        while (named && !/^(Buildings|Tarmac)_/.test(named.name)) {
+          named = named.parent;
+        }
+        const tarmac = named?.name.startsWith("Tarmac") ?? false;
+        m.material = tarmac ? tarmacMat : buildingMat;
+        m.receiveShadow = true;
+        m.castShadow = !tarmac && i < 2;
+      });
+      lod.addLevel(tier, dist);
+      return tier;
     });
 
-    const object = new THREE.Group();
-    object.add(root);
-    object.rotation.set(...RUNWAY_ROTATION);
+    h.add(wrapper);
+    wrapper.updateMatrixWorld(true);
+    addGroundCollider(tiers[0]);
 
-    const rotated = new THREE.Box3().setFromObject(object);
-    return { object, bottomY: rotated.min.y };
-  }, [gltf]);
+    const unsub = registerFrameTask(FrameStage.WORLD, (state) => {
+      const vis = worldCuller.testSphere(
+        homeBase.x + 20,
+        homeBase.ground + 12,
+        homeBase.z,
+        320,
+        true,
+      );
+      wrapper.visible = vis === VisibilityResult.VISIBLE;
+      if (wrapper.visible) lod.update(state.camera);
+    });
 
-  const group = useRef<THREE.Group>(null);
-  const placed = useRef(false);
-  const registered = useRef<THREE.Object3D | null>(null);
+    return () => {
+      unsub();
+      removeGroundCollider(tiers[0], true);
+      h.remove(wrapper);
+      buildingMat.dispose();
+      tarmacMat.dispose();
+      for (const t of textures) t.dispose();
+    };
+  }, [gltf, maps]);
 
-  useFrame(() => {
-    if (placed.current || !group.current) return;
-    if (!resolveHomeBase()) return; // wait for the flat-patch search
-    group.current.position.set(
-      homeBase.x,
-      homeBase.ground - bottomY + 0.2,
-      homeBase.z,
-    );
-    group.current.visible = true;
-    placed.current = true;
-    addGroundCollider(group.current);
-    registered.current = group.current;
-  });
-
-  useEffect(
-    () => () => {
-      if (registered.current) removeGroundCollider(registered.current);
-    },
-    [],
-  );
-
-  return (
-    <group ref={group} visible={false}>
-      <primitive object={object} />
-    </group>
-  );
+  return <group ref={holder} />;
 }
 
 export function Runway() {

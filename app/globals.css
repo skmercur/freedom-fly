@@ -4,6 +4,12 @@
   --color-background: #05060f;
   --color-foreground: #ededed;
   --font-sans: var(--font-geist-sans);
+  /* Front page: aeronautical-chart paper, its ink, and a windsock. */
+  --color-chart: #f1f3ec;
+  --color-chart-deep: #e2e8dd;
+  --color-chart-ink: #14242c;
+  --color-chart-muted: #43565f;
+  --color-windsock: #ff8a2b;
 }
 
 html,

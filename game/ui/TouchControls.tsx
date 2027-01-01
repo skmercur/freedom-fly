@@ -2,7 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { setStickAxis, setThrottleTarget } from "@/game/systems/input";
-import { flight } from "@/game/systems/flight";
+import { extendFlaps, flight, toggleGear } from "@/game/systems/flight";
+import { useGameStore } from "@/stores/gameStore";
+import { FLAP_NOTCH_DEG } from "@/lib/constants";
 
 const STICK_RADIUS = 56; // px of knob travel
 
@@ -17,6 +19,7 @@ export function TouchControls() {
     <div className="hidden pointer-coarse:contents">
       <Stick />
       <ThrottleRail />
+      <ActionButtons />
     </div>
   );
 }
@@ -63,6 +66,35 @@ function Stick() {
         ref={knob}
         className="h-14 w-14 rounded-full bg-white/25 shadow-lg backdrop-blur"
       />
+    </div>
+  );
+}
+
+/** Flaps step down a notch per tap, then retract after the last one. */
+function cycleFlaps(): void {
+  if (flight.flapNotch >= FLAP_NOTCH_DEG.length - 1) flight.flapNotch = 0;
+  else extendFlaps();
+}
+
+function ActionButtons() {
+  const pause = useGameStore((s) => s.pause);
+  const actions = [
+    ["Pause", pause],
+    ["Flaps", cycleFlaps],
+    ["Gear", toggleGear],
+  ] as const;
+  return (
+    <div className="pointer-events-auto absolute bottom-24 right-24 flex flex-col gap-2">
+      {actions.map(([label, action]) => (
+        <button
+          key={label}
+          type="button"
+          onPointerDown={() => action()}
+          className="h-12 w-16 touch-none rounded-xl border border-white/15 bg-black/35 text-sm font-semibold text-white active:bg-white/25"
+        >
+          {label}
+        </button>
+      ))}
     </div>
   );
 }

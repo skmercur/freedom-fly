@@ -1,9 +1,8 @@
 import { setGamepadAxes } from "@/game/systems/input";
-import { extendFlaps, retractFlaps } from "@/game/systems/flight";
+import { extendFlaps, retractFlaps, toggleGear } from "@/game/systems/flight";
 
 /**
- * Gamepad flight controls, polled once per frame from the flight rig (the
- * Gamepad API is poll-only — state doesn't fire events).
+ * Gamepad flight controls, polled once per frame from the flight rig.
  *
  *   Left stick      roll / pitch (push forward = nose down, flight-sim style)
  *   Right stick X   rudder
@@ -15,27 +14,43 @@ const DEADZONE = 0.15;
 const dz = (v: number): number =>
   Math.abs(v) < DEADZONE ? 0 : (v - Math.sign(v) * DEADZONE) / (1 - DEADZONE);
 
+let prevGearButton = false;
 let prevDpadDown = false;
 let prevDpadUp = false;
+let wasConnected = false;
 
 export function pollGamepad(): void {
   if (typeof navigator === "undefined" || !navigator.getGamepads) return;
   const pad = Array.from(navigator.getGamepads()).find(
     (p): p is Gamepad => !!p && p.connected,
   );
-  if (!pad) return;
 
+  // Zero gamepad axes cleanly if a controller disconnects mid-flight.
+  if (!pad) {
+    if (wasConnected) {
+      wasConnected = false;
+      prevDpadDown = false;
+      prevDpadUp = false;
+      setGamepadAxes({ roll: 0, pitch: 0, yaw: 0, throttle: 0 });
+    }
+    return;
+  }
+
+  wasConnected = true;
   const rt = pad.buttons[7]?.value ?? 0;
   const lt = pad.buttons[6]?.value ?? 0;
   setGamepadAxes({
     roll: dz(pad.axes[0] ?? 0),
-    pitch: dz(pad.axes[1] ?? 0), // stick forward (-1) = dive
+    pitch: dz(pad.axes[1] ?? 0),
     yaw: dz(pad.axes[2] ?? 0),
     throttle: rt - lt,
   });
 
   const dpadDown = pad.buttons[13]?.pressed ?? false;
   const dpadUp = pad.buttons[12]?.pressed ?? false;
+  const gearButton = pad.buttons[0]?.pressed ?? false;
+  if (gearButton && !prevGearButton) toggleGear();
+  prevGearButton = gearButton;
   if (dpadDown && !prevDpadDown) extendFlaps();
   if (dpadUp && !prevDpadUp) retractFlaps();
   prevDpadDown = dpadDown;

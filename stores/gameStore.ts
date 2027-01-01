@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { CrashReason, GamePhase } from "@/types/game";
+import type { CrashReason, GamePhase, SpawnPoint } from "@/types/game";
 import { resetInput } from "@/game/systems/input";
 
 interface GameState {
@@ -14,9 +14,11 @@ interface GameState {
    * from pause — which only flips the phase — never teleports the plane.
    */
   flightId: number;
+  /** Where the current and next respawned flights begin. */
+  spawnPoint: SpawnPoint;
 
-  /** Menu → in the air. The actual spawn is performed by <FlightRig>. */
-  start: () => void;
+  /** Menu → runway or air. The actual spawn is performed by <FlightRig>. */
+  start: (from?: SpawnPoint) => void;
   /** End of flight (ground impact, airframe failure): freeze + overlay. */
   crash: (reason?: CrashReason) => void;
   /** Put a fresh aircraft back in the air after a crash. */
@@ -36,10 +38,16 @@ export const useGameStore = create<GameState>((set, get) => ({
   crashReason: "terrain",
   started: false,
   flightId: 0,
+  spawnPoint: "runway",
 
-  start: () => {
+  start: (from) => {
     resetInput();
-    set((s) => ({ phase: "flying", started: true, flightId: s.flightId + 1 }));
+    set((s) => ({
+      phase: "flying",
+      started: true,
+      flightId: s.flightId + 1,
+      spawnPoint: from ?? s.spawnPoint,
+    }));
   },
 
   crash: (reason = "terrain") => {
@@ -63,7 +71,14 @@ export const useGameStore = create<GameState>((set, get) => ({
     set({ phase: "flying" });
   },
 
-  toMenu: () => set({ phase: "menu" }),
+  // Leaving a flight starts a new demo flight behind the front page.
+  toMenu: () => {
+    resetInput();
+    set((s) => ({
+      phase: "menu",
+      flightId: s.phase === "paused" ? s.flightId + 1 : s.flightId,
+    }));
+  },
 
   toSettings: () => set({ phase: "settings" }),
 }));

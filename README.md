@@ -16,9 +16,10 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 ## Features
 
 - **Real-time 6-DoF flight physics** — the aircraft is a [Rapier](https://github.com/dimforge/rapier) rigid body (WASM) with a custom aerodynamic model on top: angle-of-attack lift with true stalls, parasitic + induced drag, prop thrust that fades with airspeed and altitude, wind, ground effect, adverse yaw, engine torque, gyroscopic inertia, integrated per frame.
-- **Endless world** — terrain and clouds wrap around the camera, so you never run out of sky.
-- **Land anywhere flat enough** — touch down gently, wings level, on shallow ground and you roll out safely; steep or fast contact is a crash.
-- **Realistic landings & takeoffs** — sink-rate, up-vector and slope checks decide whether contact is a landing or a wreck.
+- **Endless procedural world** — mountains, a river valley, forests and clouds are generated around you in web workers, with no edge to reach.
+- **Runway or air start** — take off from the home airfield, or begin above the river. The HUD points back to the airfield from anywhere.
+- **Flight assist** — on by default: levels the wings when you let go and prevents stalls and overloads. Switch it off in Settings for loops and rolls.
+- **Land anywhere flat enough** — gear down, gently, wings level. Hard or steep contact, trees, the river and a belly landing each end the flight.
 - **Dynamic sky** — drifting cumulus cloud field, speed-driven FOV, crash camera shake.
 - **Multi-input controls** — keyboard, gamepad, and touch (on-screen stick + throttle rail) all blended into a single shared input bus.
 - **Responsive UI** — animated menus, live flight instruments (airspeed, altitude, throttle, flight time), stall warning and ground-roll hint.
@@ -30,13 +31,13 @@ Source: [https://github.com/skmercur/freedom-fly](https://github.com/skmercur/fr
 ### Prerequisites
 
 - Node.js 18.18+ (Next.js 16 requirement)
-- npm, pnpm, yarn, or bun
+- [pnpm](https://pnpm.io)
 
 ### Install & run
 
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
 
 Then open [http://localhost:3000](http://localhost:3000).
@@ -45,10 +46,11 @@ Then open [http://localhost:3000](http://localhost:3000).
 
 | Command         | Description                          |
 | --------------- | ------------------------------------ |
-| `npm run dev`   | Start the dev server with HMR        |
-| `npm run build` | Production build                     |
-| `npm run start` | Run the production build              |
-| `npm run lint`  | Lint with ESLint + `eslint-config-next` |
+| `pnpm dev`      | Start the dev server with HMR        |
+| `pnpm build`    | Static export into `out/`            |
+| `pnpm lint`     | Lint with ESLint + `eslint-config-next` |
+| `pnpm test`     | Unit tests and whole-flight scenarios |
+| `pnpm validate:assets` | Check shipped models and textures |
 
 ## Controls
 
@@ -56,13 +58,16 @@ Then open [http://localhost:3000](http://localhost:3000).
 | ---------------- | ---------------------------- |
 | **↑ / ↓**        | Pitch (climb / dive)         |
 | **← / →**        | Roll (bank left / right)     |
-| **Z / S**        | Throttle up / down           |
-| **Q / D**        | Rudder (yaw left / right)    |
-| **1 – 4**        | Throttle presets (0/33/66/100%) |
-| **Esc**          | Pause / resume                |
-| **Mouse drag**   | Look around (free-look orbit) |
-| **Gamepad**      | Left stick = pitch/roll, triggers = throttle |
-| **Touch**        | Left thumb-stick = roll/pitch, right rail = throttle |
+| **W·Z / S**      | Throttle up / down           |
+| **A·Q / D·E**    | Rudder (yaw left / right)    |
+| **1 – 4**        | Throttle presets (0/50/75/100%) |
+| **F / G**        | Flaps down / up one notch    |
+| **U**            | Landing gear up / down       |
+| **L**            | Landing lights               |
+| **Mouse**        | Steer (aim to fly); RMB drag = free-look |
+| **Esc**          | Pause / resume               |
+| **Gamepad**      | Left stick = pitch/roll, triggers = throttle, D-pad = flaps, A = gear |
+| **Touch**        | Left thumb-stick = roll/pitch, right rail = throttle, buttons for gear, flaps and pause |
 
 Keep your angle of attack in check — pull too hard or fly too slow and the wing **stalls** (you'll feel the buffet). Turns are flown by banking: the lift vector tilts and the nose comes around. Touch down gently, wings level, and you can **land** and take off again.
 
@@ -75,18 +80,20 @@ components/              React gluing layer
   ├─ GameCanvas.tsx      R3F <Canvas> + scene graph
   └─ ErrorBoundary.tsx
 game/
-  ├─ entities/          Aircraft, Terrain, propeller, GLTF loader
+  ├─ entities/          Aircraft, Terrain, Scenery, RiverWater, Runway and their materials
   ├─ effects/           Clouds, environment lighting, crash burst, shake
   ├─ hooks/             useKeyboard
   ├─ systems/           Flight physics, input, gamepad, terrain, scene, engine
-  └─ ui/                HUD, MainMenu, Settings, TouchControls, LoadingScreen
+  └─ ui/                FrontPage, HUD, Settings, TouchControls
 lib/
   ├─ constants.ts       ALL tunable values (physics, camera, clouds, palette)
   ├─ math.ts            Small math helpers
   └─ audio.ts           Web Audio engine/wind/crash synth
 stores/                 Zustand stores (game state, settings)
 public/
-  ├─ models/            cessna.glb, terrain.glb
+  ├─ models/            cessna, airfield, trees, rocks (meshopt GLB)
+  ├─ textures/          Terrain, foliage, impostor, cloud and airfield atlases
+  ├─ showcase/          Front-page stills, captured in the game
   └─ icons + manifest
 ```
 
@@ -95,16 +102,14 @@ public/
 Everything is tuned from a single file: [`lib/constants.ts`](lib/constants.ts).
 
 ```ts
-// Make it floaty & arcade-like:
-export const GRAVITY = 6;
-export const LIFT_K = 0.0030;
-export const DRAG_K = 0.0004;
+// A stronger engine:
+export const THRUST_MAX = 10;
 
-// Triple the clouds:
-export const CLOUD_COUNT = 100;
+// Steeper assisted turns (radians):
+export const ASSIST_BANK = 1.2;
 
 // Pull the camera in tight:
-export const CAMERA_DISTANCE = 14;
+export const CAMERA_DISTANCE = 12;
 ```
 
 No `#ifdef`, no config files — edit a number, save, and the dev server reloads.
@@ -114,15 +119,15 @@ No `#ifdef`, no config files — edit a number, save, and the dev server reloads
 - **[Next.js 16](https://nextjs.org)** (App Router)
 - **[React 19](https://react.dev)** + **[React Three Fiber 9](https://docs.pmnd.rs/react-three-fiber)**
 - **[Rapier](https://github.com/dimforge/rapier)** (`@dimforge/rapier3d-compat`) — WASM rigid-body dynamics
-- **[Three.js](https://threejs.org)** + **[@react-three/drei](https://github.com/pmndrs/drei)** + **postprocessing**
+- **[Three.js](https://threejs.org)** + **[@react-three/drei](https://github.com/pmndrs/drei)**
 - **[Zustand](https://github.com/pmndrs/zustand)** for non-reactic game state
 - **[Framer Motion](https://www.framer.com/motion/)** for UI transitions
 - **[Tailwind CSS 4](https://tailwindcss.com)** for the HUD/menus
 
 ## Architecture Notes
 
-- **Zero re-render state.** Flight physics, input blending, audio and camera live in plain module-level singletons (`game/systems/*`). React mounts the canvas and the DOM overlay; it does **not** hold the per-frame game state. A single `useFrame` drives physics + camera, gauges are pushed via their own private rAF.
-- **Rapier dynamics, custom aero.** The aircraft is a Rapier rigid body — Rapier integrates forces, torques, gravity and the inertia tensor (with gyroscopic coupling); the aerodynamic model (`game/systems/flight.ts`) computes the forces/torques it applies. Terrain contact uses the game's own ground probes because the endless wrapping world can't be a Rapier heightfield.
+- **Zero re-render state.** Flight physics, input blending, audio and camera live in plain module-level singletons (`game/systems/*`). React mounts the canvas and the DOM overlay; it does **not** hold the per-frame game state. An ordered frame loop (simulation, world, environment, effects) drives everything, gauges are pushed via their own private rAF.
+- **Rapier dynamics, custom aero.** The aircraft is a Rapier rigid body — Rapier integrates forces, torques, gravity and the inertia tensor (with gyroscopic coupling); the aerodynamic model (`game/systems/flight.ts`) computes the forces/torques it applies. Terrain contact uses the game's own ground probes against the same height function the terrain is built from.
 - **SSR-safe.** The WebGL canvas is dynamically imported with `ssr: false`; everything Three-related runs on the client only.
 - **Multi-input fusion.** Keyboard, gamepad and the touch joystick each publish to a shared `input` bus (`game/systems/input.ts`); the physics just reads the combined, clamped result.
 
@@ -132,7 +137,7 @@ Contributions are welcome! This is an open-source project — issues, PRs, and i
 
 1. Fork the repo
 2. Create your branch: `git checkout -b feat/my-idea`
-3. Commit your changes (`npm run lint` should stay green)
+3. Commit your changes (`pnpm lint` and `pnpm test` should stay green)
 4. Open a Pull Request
 
 Please keep new tunables in `lib/constants.ts` and avoid adding heavy new dependencies — the current footprint is intentional so the game loads fast.
@@ -149,5 +154,6 @@ If no LICENSE file is present yet, it is released under the **MIT License** — 
 ## Acknowledgements
 
 - Built with [Next.js](https://nextjs.org), [Three.js](https://threejs.org) and [React Three Fiber](https://docs.pmnd.rs/react-three-fiber).
-- Aircraft & terrain models ship under their respective licenses in `public/models/`.
+- Terrain, bark and airfield textures are made from [Poly Haven](https://polyhaven.com) materials (CC0).
+- The aircraft model ships under its own license.
 - Inspired by every free-flight sim that ever let you "just fly."
