@@ -11,6 +11,11 @@ import { surfaceWind } from "@/game/systems/wind";
 import { DOWNWASH_HEIGHT } from "@/lib/constants";
 import { useGameStore } from "@/stores/gameStore";
 
+/** Distance between the ripples of a streak (metres), and the most of them in one frame. */
+const STREAK_SPACING = 1.2;
+const STREAK_STEPS = 6;
+const SIDES = [-4, 4] as const;
+
 const _direction = new THREE.Vector2();
 const _spot = new THREE.Vector3();
 
@@ -31,16 +36,18 @@ export function WaterDriver() {
       const height = p.y - RIVER_WATER_Y;
       if (phase === "flying" && height > 0 && height < DOWNWASH_HEIGHT && sampleTerrainHeight(p.x, p.z) < RIVER_WATER_Y) {
         // Low over water, wing tips and propeller leave two streaks of ripples.
-        travelled += flight.airspeed * dt;
-        if (travelled > 2.5) {
-          travelled = 0;
-          const push = 1 - height / DOWNWASH_HEIGHT;
-          for (const side of [-4, 4]) {
-            _spot.set(side, 0, 0).applyQuaternion(flight.quaternion).add(p);
-            water.addRipple({ position: _spot, strength: -0.12 * push, radius: 1.4, foam: push * 0.45 });
+        // At flying speed a frame covers metres: fill them, or the streaks fall apart into spots.
+        const speed = flight.velocity.length();
+        const push = 1 - height / DOWNWASH_HEIGHT;
+        travelled = Math.min(travelled + speed * dt, STREAK_SPACING * STREAK_STEPS);
+        while (travelled >= STREAK_SPACING) {
+          travelled -= STREAK_SPACING;
+          for (const side of SIDES) {
+            _spot.set(side, 0, 0).applyQuaternion(flight.quaternion).add(p).addScaledVector(flight.velocity, -travelled / speed);
+            water.addRipple({ position: _spot, strength: -0.06 * push, radius: 1.5, foam: push * 0.2 });
           }
         }
-      }
+      } else travelled = 0;
       if (phase !== "crashed") splashed = false;
       else if (!splashed) {
         splashed = true;
