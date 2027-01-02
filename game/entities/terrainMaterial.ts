@@ -28,10 +28,18 @@ import {
   vec4,
   modelWorldMatrix,
 } from "three/tsl";
-import { cloudShadow, groundWind } from "@/game/effects/atmosphere";
+import {
+  aircraftBeamFactor,
+  bakedShadowWeight,
+  cloudShadow,
+  groundWind,
+  nightFactor,
+  rainIntensity,
+  rainWetness,
+} from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
 import { lakeReflection } from "@/game/effects/waterLight";
-import { quality } from "@/game/systems/quality";
+import { quality, weatherQuality } from "@/game/systems/quality";
 import { groundRect } from "@/game/systems/algiers";
 import { cityAlbedo, cityMask, cityShown } from "@/game/entities/cityGround";
 import {
@@ -41,6 +49,7 @@ import { EDGE_RANGE, WATER_ALPHA, WATER_EDGE } from "@/game/entities/roadMateria
 import { ALGIERS_X, ALGIERS_Z } from "@/lib/constants";
 
 const Q = quality();
+const WQ = weatherQuality();
 /** Tiles split when closer than this many times their size. */
 export const terrainSplit = uniform(Q.terrainSplit);
 
@@ -359,18 +368,93 @@ export function createTerrainMaterial(
       const wetNear = smoothstep(WATER_EDGE * 0.35, WATER_EDGE * 0.65, road.r).mul(smoothstep(WATER_EDGE * 1.6, WATER_EDGE * 1.25, road.r));
       const wetFar = smoothstep(WATER_ALPHA * 0.3, WATER_ALPHA * 0.7, close.a).mul(smoothstep(0.75, 0.5, close.a)).mul(within(groundNear)).mul(groundShown);
       const lakeT = mix(wetFar, wetNear, roadsIn).toVar();
+
+      // Physically plausible wet tarmac & shallow rain puddles (no mirror-chrome artifacts).
+      const puddleFactor = float(WQ.puddles ? 1 : 0);
+      const puddleNoise = noise.sample(xz.div(19)).r.mul(0.65).add(noise.sample(xz.div(6.2)).g.mul(0.35));
+      const puddle = smoothstep(0.58, 0.76, puddleNoise)
+        .mul(rainWetness)
+        .mul(surfaceT)
+        .mul(paved)
+        .mul(smoothstep(0.96, 0.995, N.y))
+        .mul(puddleFactor);
+      col.mulAssign(mix(float(1), float(0.72), rainWetness.mul(surfaceT)));
+      det.z.assign(
+        mix(det.z, mix(float(0.34), float(0.14), puddle), rainWetness.mul(surfaceT).mul(paved)),
+      );
+      const dropRip = noise
+        .sample(xz.div(0.7).add(vec2(time.mul(0.85), time.mul(-1.05))))
+        .rg.sub(0.5)
+        .mul(0.05)
+        .mul(rainIntensity)
+        .mul(puddle);
+      nrm.assign(normalize(nrm.add(vec3(dropRip.x, 0, dropRip.y))));
+
+      // --- Realistic Night Streetlights & Wet Road Reflections across Algeria ---
+      const nightOn = smoothstep(0.14, 0.8, nightFactor).toVar();
+      If(nightOn.greaterThan(0.005), () => {
+        // Irregularly spaced warm sodium/LED streetlamps strictly along urban curbs
+        // (`road.a` marks urban sidewalks; rural/desert roads stay dark).
+        const cellCoord = xz.div(34);
+        const cellId = cellCoord.floor();
+        const jitter = noise.sample(cellId.div(19)).rg.sub(0.5).mul(0.45);
+        const lampDist = cellCoord.fract().sub(0.5).sub(jitter).length();
+        const lampPool = smoothstep(0.42, 0.04, lampDist);
+        const lampBulb = smoothstep(0.09, 0.015, lampDist);
+
+        // Concentrate pools along road edges/sidewalks so asphalt center stays dark and legible.
+        const curbBand = smoothstep(5.5, 0.6, inset.abs()).mul(smoothstep(-2.4, -0.2, inset));
+        const urbanStreet = roadsIn.mul(paved).mul(smoothstep(0.15, 0.55, road.a));
+        const wetFresnel = pow(
+          clamp(cameraPosition.sub(wp).normalize().y, 0, 1).oneMinus(),
+          3,
+        ).mul(rainWetness);
+        // Wet asphalt stretches subtle warm streetlight reflections toward the camera.
+        const roadPool = urbanStreet
+          .mul(curbBand)
+          .mul(lampPool.mul(0.16).add(lampBulb.mul(0.38)))
+          .mul(wetFresnel.mul(0.9).add(1));
+
+        // Baked Algiers streets & distant city blocks (restrained realistic urban glow).
+        const bakedLampNoise = noise.sample(xz.div(31)).r;
+        const bakedStreetGlow = lane
+          .mul(cityT)
+          .mul(smoothstep(0.38, 0.82, bakedLampNoise))
+          .mul(0.19);
+        const urbanCluster = noise.sample(xz.div(155)).r.mul(noise.sample(xz.div(43)).g.mul(0.65).add(0.35));
+        const distantUrban = built
+          .mul(lakeT.oneMinus())
+          .mul(wet.oneMinus())
+          .mul(smoothstep(0.24, 0.78, urbanCluster))
+          .mul(smoothstep(450, 2200, dist).mul(0.45).add(0.08))
+          .mul(0.16);
+
+        const amber = vec3(1.0, 0.6, 0.22);
+        const warmWhite = vec3(1.0, 0.84, 0.58);
+        const lampCol = mix(amber, warmWhite, noise.sample(xz.div(210)).b);
+        const cityGlow = lampCol
+          .mul(roadPool.add(bakedStreetGlow).add(distantUrban))
+          .mul(nightOn);
+        glow.addAssign(cityGlow);
+      });
+
       If(lakeT.greaterThan(0.01), () => {
         const wave = (size: number, speed: number) => noise.sample(xz.add(time.mul(speed)).div(size)).rg.sub(0.5);
         const slope = wave(23, 0.9).mul(0.07).add(wave(7.1, 0.6).mul(0.08)).mul(smoothstep(2500, 60, dist).mul(0.85).add(0.15))
           .mul(groundWind.length().mul(0.06).add(0.5));
         const level = normalize(vec3(slope.x, 1, slope.y));
         const shine = lakeReflection(level, mix(0.08, 0.24, smoothstep(200, 4000, dist)));
-        glow.assign(shine.rgb.mul(shine.a).mul(lakeT));
+        glow.addAssign(shine.rgb.mul(shine.a).mul(lakeT));
         col.assign(mix(col, vec3(0.022, 0.07, 0.066).mul(shine.a.oneMinus()), lakeT));
         nrm.assign(normalize(mix(nrm, vec3(0, 1, 0), lakeT)));
         det.z.assign(mix(det.z, 1, lakeT));
       });
     });
+
+    // Aircraft landing-light beam illuminating terrain & wet roads ahead on approach.
+    const beam = aircraftBeamFactor(wp);
+    const wetBounce = mix(float(0.65), float(1.35), rainWetness);
+    glow.addAssign(col.mul(vec3(1.0, 0.92, 0.76)).mul(beam).mul(wetBounce).mul(1.8));
 
     return Surface(col, nrm, det.z, glow);
   });
@@ -378,17 +462,19 @@ export function createTerrainMaterial(
   const material = new MeshStandardNodeMaterial({ metalness: 0 });
   // One evaluation shared by the colour, normal and roughness slots.
   const s = surface() as unknown as SurfaceNode;
+  // General rain darkening & restrained sheen on exposed rock/soil.
+  const wetShade = mix(float(1), float(0.86), rainWetness);
   material.positionNode = positionLocal.add(vec3(0, morph.z.mul(t), 0));
-  material.colorNode = vec4(s.get("col"), 1);
+  material.colorNode = vec4(s.get("col").mul(wetShade), 1);
   material.normalNode = normalize(s.get("nrm").transformDirection(cameraViewMatrix));
-  material.roughnessNode = clamp(s.get("rough"), 0.45, 1);
+  material.roughnessNode = clamp(mix(s.get("rough"), s.get("rough").mul(0.65), rainWetness), 0.14, 1);
   material.emissiveNode = s.get("glow");
   material.aoNode = bake.x;
   material.receivedShadowNode = Fn(([shadow]: [Node<"float">]) =>
     shadow
-      .mul(bake.y)
+      .mul(mix(float(1), bake.y, bakedShadowWeight))
       // Past the shadow maps, buildings shade the ground through the street map.
-      .mul(mix(float(1), cityMask.sample(cityUv).b, cityT.mul(smoothstep(520, 700, dist))))
+      .mul(mix(float(1), cityMask.sample(cityUv).b, cityT.mul(smoothstep(520, 700, dist)).mul(bakedShadowWeight)))
       .mul(cloudShadow(wp.xz)),
   ) as unknown as typeof material.receivedShadowNode;
   return material;

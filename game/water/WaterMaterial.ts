@@ -73,6 +73,10 @@ export function createWaterMaterial(
   const roughness = clamp(u.roughness.add(smoothstep(80, 5000, dist).mul(0.22)).add(ctx.rain.mul(0.12)), 0.03, 0.6).toVar() as unknown as Float;
   const fresnel = fresnelSchlick(facing, roughness).toVar() as unknown as Float;
 
+  const sun = ctx.sky.sunLight();
+  // Caustics and wave-crest sunlight scatter scale down cleanly when direct sun fades at night.
+  const sunLevel = clamp(sun.dot(vec3(0.3, 0.5, 0.2)).div(1.2), 0, 1).toVar();
+
   // --- What lies below ---------------------------------------------------------
   const hint = max(o.depth?.(rest) ?? float(q.refraction ? 0 : ASSUMED_DEPTH), u.minDepth);
   const view = q.refraction ? refracted(normal, u.refraction) : null;
@@ -85,7 +89,7 @@ export function createWaterMaterial(
   const bed = Fn(() => {
     if (!view) return vec3(0);
     const below = bedPoint(view.z as unknown as Float);
-    const light = causticLight(below.xz as unknown as Vec2, time).mul(u.caustics)
+    const light = causticLight(below.xz as unknown as Vec2, time).mul(u.caustics).mul(sunLevel)
       .mul(smoothstep(0.1, 1, depth)).mul(smoothstep(14, 3, depth)).mul(smoothstep(350, 60, dist));
     return sceneColour(view.xy as unknown as Vec2).mul(light.add(1)).mul(left);
   })().toVar();
@@ -119,16 +123,17 @@ export function createWaterMaterial(
     }
     return light;
   })().toVar() as unknown as Vec3;
-  const sun = ctx.sky.sunLight();
   const glint = sunGlint(normal, V, ctx.sky.sunDirection, roughness).mul(sun);
 
   // --- Together ----------------------------------------------------------------
   const clear = foam.oneMinus().toVar();
   const enters = fresnel.mul(clear).oneMinus().toVar();
-  // Thin crests in front of the sun let its light through.
+  // Thin crests in front of the sun let its light through (fades cleanly at night).
   const glow = pow(clamp(dot(V, ctx.sky.sunDirection.negate()), 0, 1), 3)
-    .mul(smoothstep(0, 1.5, waves.w)).mul(u.scatter).mul(sun).mul(0.35);
-  const body = mix(u.scatter.mul(left.oneMinus()), FOAM, foam).toVar();
+    .mul(smoothstep(0, 1.5, waves.w)).mul(u.scatter).mul(sun).mul(sunLevel).mul(0.35);
+  // Foam keeps natural contrast at night instead of glowing bright white.
+  const foamCol = FOAM.mul(mix(float(0.32), float(1), sunLevel));
+  const body = mix(u.scatter.mul(left.oneMinus()), foamCol, foam).toVar();
   const shine = reflection.mul(fresnel).add(glint).mul(clear).toVar();
   const coverage = o.coverage?.(rest) ?? float(1);
 

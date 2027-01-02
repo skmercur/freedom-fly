@@ -12,9 +12,12 @@ import {
   dot,
   floor,
   Fn,
+  length,
+  max,
   mix,
   normalize,
   positionGeometry,
+  pow,
   smoothstep,
   texture,
   uv,
@@ -24,7 +27,25 @@ import {
   vec4,
 } from "three/tsl";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { cloudCoverAt, cloudDrift, cloudLift, sunDirection } from "@/game/effects/atmosphere";
+import {
+  cloudCoverAt,
+  cloudDrift,
+  cloudLift,
+  cloudOvercast,
+  lightningFlash,
+  lightningPos,
+  moonColor,
+  moonDirection,
+  moonIntensity,
+  nightFactor,
+  skyHorizon,
+  skyZenith,
+  sunColor,
+  sunDirection,
+  sunIntensity,
+  twilightFactor,
+} from "@/game/effects/atmosphere";
+import { weather } from "@/game/systems/weather";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { cullingStats, worldCuller } from "@/game/systems/culling";
 import { hash2D } from "@/game/systems/proceduralWorld";
@@ -34,6 +55,7 @@ import {
   CLOUD_CELL,
   CLOUD_LIGHT_A_URL,
   CLOUD_LIGHT_B_URL,
+  SUN_INTENSITY,
 } from "@/lib/constants";
 import { quality } from "@/game/systems/quality";
 
@@ -48,7 +70,7 @@ const Q = quality();
  * same field that darkens the ground, so each cloud owns the shadow below it.
  * All sprites are depth-sorted into one pooled instance buffer (one draw call).
  */
-const MAX_SPRITES = 900;
+const MAX_SPRITES = Q.terrainDetail ? 1200 : 750;
 const STRIDE = 8;
 const COLS = 4;
 const ROWS = 2;
@@ -73,14 +95,25 @@ function createCloudMaterial(a: THREE.Texture, b: THREE.Texture) {
     vec2(col.add(u).div(COLS), row.oneMinus().add(uv().y).div(ROWS)),
   );
 
-  // Sun direction in the sprite's frame; squares of a unit vector sum to one.
+  // Sun (or Moon at night) direction in the sprite's frame; squares of a unit vector sum to one.
   const l = vec3(
     dot(sunDirection, right).mul(mirrored.select(-1, 1)),
     dot(sunDirection, up),
     dot(sunDirection, dir),
   );
+  const ml = vec3(
+    dot(moonDirection, right).mul(mirrored.select(-1, 1)),
+    dot(moonDirection, up),
+    dot(moonDirection, dir),
+  );
   const pos = varying(l.max(0).mul(l.max(0)));
   const neg = varying(l.min(0).mul(l.min(0)));
+  const mPos = varying(ml.max(0).mul(ml.max(0)));
+  const mNeg = varying(ml.min(0).mul(ml.min(0)));
+  // Forward Mie silver-lining alignment (looking through a cloud toward the sun).
+  const backLit = varying(pow(max(dot(dir.negate(), sunDirection), 0), 5));
+  // Localized proximity to the active storm lightning flash (brightest near the bolt).
+  const boltProximity = varying(smoothstep(4800, 350, length(centre.sub(lightningPos))));
   const vLook = varying(look);
   // Thin out sprites the camera is about to enter.
   const nearFade = varying(smoothstep(place.w.mul(0.12), place.w.mul(0.6), dist));
@@ -100,12 +133,45 @@ function createCloudMaterial(a: THREE.Texture, b: THREE.Texture) {
       .add(B.x.mul(neg.y))
       .add(B.y.mul(pos.z))
       .add(B.z.mul(neg.z).mul(0.62));
+    const moonDirect = A.x
+      .mul(mPos.x)
+      .add(A.y.mul(mNeg.x))
+      .add(A.z.mul(mPos.y))
+      .add(B.x.mul(mNeg.y))
+      .add(B.y.mul(mPos.z))
+      .add(B.z.mul(mNeg.z).mul(0.62));
     const skylight = A.z.mul(0.75).add(B.y.mul(0.35)).add(0.07);
     const bounce = B.x.mul(0.3);
-    const lit = vec3(1.0, 0.94, 0.84)
-      .mul(direct.mul(4.4))
-      .add(vec3(0.5, 0.68, 0.98).mul(skylight.mul(1.25)))
-      .add(vec3(0.42, 0.44, 0.36).mul(bounce));
+
+    const sunStrength = sunIntensity.div(SUN_INTENSITY);
+    // Silver lining along thinner cloud rims when looking toward the sun.
+    const rim = ta.a.oneMinus().mul(smoothstep(0.08, 0.55, ta.a));
+    const silverLining = sunColor.mul(backLit).mul(rim.mul(1.8).add(B.z.mul(0.65))).mul(sunStrength).mul(2.4);
+    // Alpenglow: high sunlit cloud crowns glow warm amber-rose during twilight.
+    const alpenglow = vec3(1.15, 0.42, 0.22).mul(A.z).mul(twilightFactor).mul(cloudOvercast.mul(0.6).oneMinus()).mul(1.35);
+
+    const skyAmb = mix(skyHorizon, skyZenith.mul(1.6), 0.38);
+    // Night clouds read as brooding slate-indigo silhouettes with subtle silver moonlit rims,
+    // never glowing white like daytime cumulus.
+    const stormDarken = mix(1.0, 0.34, cloudOvercast);
+    const groundCol = mix(vec3(0.42, 0.44, 0.36), vec3(0.008, 0.011, 0.018), nightFactor);
+    const skyFillScale = mix(1.85, 0.52, nightFactor);
+    const flashLocal = boltProximity.mul(3.4).add(0.4);
+    const flash = vec3(0.74, 0.86, 1.0)
+      .mul(lightningFlash)
+      .mul(flashLocal)
+      .mul(A.z.add(B.y).add(0.35))
+      .mul(2.4);
+
+    const lit = sunColor
+      .mul(direct.mul(4.4).mul(sunStrength))
+      .add(silverLining)
+      .add(alpenglow)
+      .add(moonColor.mul(moonDirect.mul(moonIntensity).mul(0.58)))
+      .add(skyAmb.mul(skylight.mul(skyFillScale)))
+      .add(groundCol.mul(bounce))
+      .mul(stormDarken)
+      .add(flash);
     const alpha = ta.a.mul(vLook.z).mul(nearFade).mul(farFade);
     return vec4(lit.mul(mix(0.82, 1.08, vLook.w)), clamp(alpha, 0, 1));
   })();
@@ -158,9 +224,11 @@ function CloudDeck() {
     let total = 0;
     let lastCx = Infinity;
     let lastCz = Infinity;
+    let lastCoverTier = -1;
 
-    const populate = (cx: number, cz: number) => {
+    const populate = (cx: number, cz: number, coverFactor: number) => {
       total = 0;
+      const minCover = coverFactor > 0.7 ? 0.14 : coverFactor < 0.18 ? 0.56 : 0.3;
       const R = Math.ceil(Q.cloudRange / CLOUD_CELL);
       for (let j = cz - R; j <= cz + R; j++) {
         for (let i = cx - R; i <= cx + R; i++) {
@@ -168,8 +236,8 @@ function CloudDeck() {
           const x = (i + hash2D(i, j, 60)) * CLOUD_CELL;
           const z = (j + hash2D(i, j, 61)) * CLOUD_CELL;
           const cover = cloudCoverAt(x, z);
-          if (cover < 0.3) continue;
-          const puffs = 1 + Math.floor(cover * 3.2 * hash2D(i, j, 62) + cover);
+          if (cover < minCover) continue;
+          const puffs = 1 + Math.floor(cover * (2.6 + coverFactor * 1.6) * hash2D(i, j, 62) + cover);
           for (let k = 0; k < puffs && total < MAX_SPRITES; k++) {
             const r = (salt: number) => hash2D(i * 7 + k, j * 13 - k, salt);
             const main = k === 0;
@@ -178,8 +246,8 @@ function CloudDeck() {
               (0.6 + cover * 0.55);
             const o = total * STRIDE;
             sprites[o] = x + (main ? 0 : (r(64) - 0.5) * CLOUD_CELL * 1.5);
-            // Sprites have flat bottoms at 28% height: align bases to one level.
-            sprites[o + 1] = CLOUD_BASE + width * 0.22 + r(65) * 150;
+            // Sprites have flat bottoms at 28% height; storm decks sit slightly lower.
+            sprites[o + 1] = CLOUD_BASE - coverFactor * 260 + width * 0.22 + r(65) * 150;
             sprites[o + 2] = z + (main ? 0 : (r(66) - 0.5) * CLOUD_CELL * 1.5);
             sprites[o + 3] = width;
             sprites[o + 4] = main
@@ -201,10 +269,12 @@ function CloudDeck() {
       const cam = state.camera.position;
       const cx = Math.floor((cam.x - drift.x) / CLOUD_CELL);
       const cz = Math.floor((cam.z - drift.y) / CLOUD_CELL);
-      if (cx !== lastCx || cz !== lastCz) {
+      const coverTier = Math.round(weather.cloudCover * 6);
+      if (cx !== lastCx || cz !== lastCz || coverTier !== lastCoverTier) {
         lastCx = cx;
         lastCz = cz;
-        populate(cx, cz);
+        lastCoverTier = coverTier;
+        populate(cx, cz, weather.cloudCover);
       }
 
       let n = 0;

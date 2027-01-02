@@ -74,6 +74,8 @@ const CONTROLS: readonly (readonly [string, string])[] = [
   ["F G", "Flaps down, up"],
   ["U", "Landing gear"],
   ["L", "Lights: all, nav, off"],
+  ["C", "Time of day (live / dawn / day / dusk / night / cycle)"],
+  ["M", "Weather (live / clear / cloudy / rain / storm)"],
   ["V", "Wind strength"],
   ["N", "Place names"],
   ["T", "Call the tower"],
@@ -377,7 +379,16 @@ export function FrontPage({ progress }: { progress: number }) {
                 Sentinel-2 cloudless
               </a>{" "}
               by EOX IT Services GmbH (contains modified Copernicus Sentinel data
-              2016 &amp; 2017), CC BY 4.0.
+              2016 &amp; 2017), CC BY 4.0. Weather:{" "}
+              <a
+                href="https://open-meteo.com"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-4"
+              >
+                Open-Meteo
+              </a>
+              , CC BY 4.0.
             </p>
           </div>
           <a

@@ -1,7 +1,11 @@
 <!-- BEGIN:nextjs-agent-rules -->
-# This is NOT the Next.js you know
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
 <!-- END:nextjs-agent-rules -->
 
 ---
@@ -33,16 +37,13 @@ This section distinguishes **what is currently implemented in the repository** f
 | Domain | Current Implementation | Target Standard / Evolution Policy |
 | :--- | :--- | :--- |
 | **Rendering** | **Three.js 0.185.1** via **React Three Fiber 9.6.1** (`@react-three/fiber`, `@react-three/drei`), `WebGPURenderer` (`three/webgpu`) with automatic WebGL2 fallback. | **Three.js + TypeScript**, WebGPU-first (`WebGPURenderer`), WebGL2 fallback. Never rely on raw GLSL `ShaderMaterial` (incompatible with WebGPU); use standard PBR materials, vertex colors, procedural `CanvasTexture`, or Three.js Shading Language (TSL). |
-| **App Shell & Bundler** | **Next.js 16.2.10** (App Router, `output: "export"`, Turbopack), **pnpm**. | Keep Next.js 16 static export working for the current web app (`out/`). Use **Vite** if extracting a standalone engine, editor, or migrating away from Next.js. |
-| **Physics** | **`@dimforge/rapier3d-compat` 0.19.3** (WASM 6-DoF rigid body) + **`three-mesh-bvh` 0.9.11** (downward ground-probe raycasts) + custom TypeScript aerodynamics (`game/systems/flight.ts`) on JSBSim Cessna 182 data (`game/systems/c182.ts`). | **Rapier 3D** with a **fixed physics timestep** (migrate away from current variable `world.timestep = dt`). Maintain strict separation between physics simulation and rendering. Do not introduce duplicate physics engines. |
+| **App Shell & Bundler** | **Next.js 16.5.3** (App Router, `output: "export"`, Turbopack), **TypeScript 7.1.2** (`@typescript/native` + `@typescript/typescript6` API side-by-side for `typescript-eslint`), **pnpm**. | Keep Next.js 16 static export working for the current web app (`out/`). Use **Vite** if extracting a standalone engine, editor, or migrating away from Next.js. |
+| **Physics** | **`@dimforge/rapier3d-compat` 0.19.3** (WASM 6-DoF rigid body with fixed `1/60s` timestep + pose interpolation) + **`three-mesh-bvh` 0.9.11** (downward ground-probe raycasts) + custom TypeScript aerodynamics (`game/systems/flight.ts`) on JSBSim Cessna 182 data (`game/systems/c182.ts`). | **Rapier 3D** with a **fixed physics timestep** (`PHYSICS_FIXED_DT = 1 / 60`). Maintain strict separation between physics simulation and rendering. Do not introduce duplicate physics engines. |
 | **Rust & WASM** | Only precompiled Rapier WASM (`@dimforge/rapier3d-compat`). **No custom Rust crates (`Cargo.toml`) exist yet.** | Introduce **Rust** (`wasm-bindgen` for browser WASM, native Rust for backend) when justified by heavy simulation, spatial queries, procedural terrain generation, or authoritative server logic. Minimize JS↔WASM boundary crossings and copies. |
 | **3D Asset Pipeline** | GLB models in `public/models/` compressed with `gltf-transform` (`EXT_meshopt_compression`, `KHR_mesh_quantization`, `EXT_texture_webp`), decoded by `GLTFLoader` + `MeshoptDecoder`. Raw sources in `assets/`. | **Blender** for all 3D authoring → **GLB/glTF 2.0** interchange supporting skeletal animation, morph targets, and PBR. Optimize with **Meshopt** (preferred for runtime decode speed) or **Draco** where appropriate, and **KTX2** (BasisU) / WebP for textures. |
 | **UI & State** | **React 19.2.4**, **Tailwind CSS 4**, **Framer Motion 12**, **Zustand 5** (`gameStore`, `settingsStore`). HUD updates via direct DOM refs in `requestAnimationFrame`. | TypeScript UI architecture. React is already established for menus, settings, and HUD overlays — keep it strictly decoupled from the 3D render loop and hot-path simulation state. |
 | **Audio** | Procedural **Web Audio API** synthesizer (`lib/audio.ts`). | Keep audio decoupled from rendering and UI; support procedural synth and streamed audio buffers behind the `AudioEngine` boundary. |
 | **Backend & Multiplayer** | **None.** 100% client-side static export on Cloudflare Pages (`pnpm build` → `out/`). A push does not build it: start a deployment of `master` for the Pages project `freedom-fly` in the Cloudflare dashboard or through its API. Response headers: `public/_headers`. | When server-side features (multiplayer, accounts, leaderboards, cloud saves) are required, implement an **authoritative Rust backend** with persistent storage and secure transport (TLS/WSS/WebTransport). |
-
-> [!IMPORTANT]
-> **Unused Dependencies Currently in `package.json`**: `@react-three/postprocessing` and `postprocessing` are installed in `package.json` but imported nowhere in the codebase. Do not wire WebGL-only postprocessing passes onto `WebGPURenderer` without verifying WebGPU compatibility and frame-budget cost; remove them when cleaning up dependencies.
 
 ---
 
@@ -204,10 +205,13 @@ freedom-fly/
 │   │   ├── airfieldMaterials.ts # Trim-sheet buildings and world-space tarmac
 │   │   └── Runway.tsx           # Home airfield (3 LODs) + ground collider
 │   ├── effects/                 # Visual & camera effects
-│   │   ├── Environment.tsx      # Vertex-color SkyDome, additive SunRays sprite, tracking sun shadow light
-│   │   ├── Clouds.tsx           # Six-way-lit cloud atlas, one depth-sorted instanced draw
-│   │   ├── sunShadows.ts        # Three sun shadow maps: aircraft, near, far
-│   │   ├── atmosphere.ts        # Shared fog, cloud cover and cloud-shadow field
+│   │   ├── Environment.tsx      # Dynamic SkyDome (sun, phased moon, stars), PMREM IBL, sun/moon shadow light
+│   │   ├── Clouds.tsx           # Six-way-lit cloud atlas, one depth-sorted instanced draw, dynamic cover & lighting
+│   │   ├── Lightning.tsx        # Procedural 3D forked lightning bolts & intra-cloud arcs (1 draw call when flashing)
+│   │   ├── Precipitation.tsx    # 4-layer GPU-wrapped volumetric rain, distant squall curtains & ground splashes
+│   │   ├── WindshieldRain.tsx   # Airflow/gravity-driven peripheral glass rain droplets & streaks
+│   │   ├── sunShadows.ts        # Three sun/moon shadow maps: aircraft, near, far (dynamic basis)
+│   │   ├── atmosphere.ts        # Shared dynamic sky radiance, haze, cloud cover, wetness & night uniforms
 │   │   ├── gameWater.ts         # The one `WaterSystem` of the flight scene
 │   │   ├── WaterDriver.tsx      # Steps it; wind, downwash and splashes of the aircraft
 │   │   ├── waterLight.ts        # What water reflects: sky, cirrus and cumulus; lakes in the terrain
@@ -269,7 +273,9 @@ freedom-fly/
 │   │   ├── devProbe.ts          # Development-only window.__ff inspection handle
 │   │   ├── terrain.ts           # Ground height queries + BVH collider registry
 │   │   ├── homeBase.ts          # Home airfield placement
-│   │   ├── wind.ts              # Selectable mean wind, height profile, and the air motion everything reads
+│   │   ├── wind.ts              # Selectable mean wind, live Algeria wind override, boundary profile
+│   │   ├── skyTime.ts           # Astronomical Algeria clock (CET), NOAA sun/moon & day/night sky palette
+│   │   ├── weather.ts           # Open-Meteo live Algeria weather, diurnal climatology & thunderstorm state
 │   │   ├── turbulence.ts        # MIL-F-8785C turbulence and gusts (JSBSim port, LGPL-2.1+)
 │   │   ├── c182.ts              # JSBSim Cessna 182 aero tables and propeller
 │   │   ├── engine.ts            # Prop RPM spool, blade-to-disc crossfade, flight audio feed
@@ -345,7 +351,7 @@ freedom-fly/
 - **Shadow casters opt in by layer**: call `castInto(mesh, ShadowLayer.NEAR, …)` instead of setting `castShadow`; a mesh with `castShadow` alone appears in no map. Terrain does not cast: its shading is baked per tile. Materials must fold baked light in through `receivedShadowNode`.
 
 ### Draw-Call Reduction, Instancing, LOD & Culling
-- **Instanced rendering**: Prefer `THREE.InstancedMesh` (or batched buffer geometry) for repeated scenery, foliage, cloud puffs, and props. (Current `Clouds.tsx` creates ~170–238 individual `THREE.Sprite` draw calls and is a top candidate for instancing.)
+- **Instanced rendering**: Prefer `THREE.InstancedMesh` (or batched buffer geometry) for repeated scenery, foliage, cloud puffs, and props (`Clouds.tsx` depth-sorts all cloud puffs into a single instanced draw call).
 - **Frustum culling**: Leave `frustumCulled = true` on all static and pooled world geometry. Only disable it (`frustumCulled = false`) on dynamic vertex-updated effects like `CrashEffects` where bounding spheres aren't recomputed every frame.
 - **Level of Detail (LOD)**: Large scenery assets and future AI aircraft must use `THREE.LOD` with simplified meshes at distance and distance fog (`fog` currently `1100..5200`) to hide pop-in and tile boundaries.
 - **Spatial streaming & pooling**: Keep fixed-size object pools (`Terrain` tile meshes, `Scenery` instance batches) that re-home on integer cell transitions instead of allocating/destroying meshes as the player flies.
@@ -360,9 +366,7 @@ freedom-fly/
 
 ### Rapier 3D Integration (`game/systems/physics.ts`)
 - **Single physics engine**: Rapier 3D (`@dimforge/rapier3d-compat`) is the sole rigid-body dynamics engine. Never re-implement parallel rigid-body integrators.
-- **Fixed timestep requirement (Target Standard)**:
-  - *Current state*: `physics.ts` sets `world.timestep = dt` directly from `useFrame` (`dt = Math.min(delta, 0.05)`), making integration slightly frame-rate dependent.
-  - *Rule for physics work*: Migrate to a **fixed timestep accumulator** (`FIXED_DT = 1 / 60` or `1 / 120`, max substeps per frame `<= 4` to prevent spiral of death) with render transform interpolation (`alpha = accumulator / FIXED_DT`).
+- **Fixed timestep**: `physics.ts` & `flight.ts` run a fixed timestep accumulator (`PHYSICS_FIXED_DT = 1 / 60`, max substeps `PHYSICS_MAX_SUBSTEPS = 4` to prevent spiral of death) with render transform interpolation (`alpha = accumulator / FIXED_DT`). Keep all physics stepping inside this fixed-step loop.
 - **Coordinate & frame clarity**: Document and respect coordinate conventions everywhere:
   - World space: Right-handed, `+Y` up, `-Z` forward spawn heading, units ≈ meters.
   - Rapier uses world-space forces, torques, linear velocity, and angular velocity.
@@ -551,7 +555,7 @@ Target a steady **60 FPS** baseline (**16.67 ms** frame budget) on mid-range des
 
 ### Testing Standards
 
-> **Current state**: The repository currently has **no test runner**, **no Prettier configuration**, and **no CI pipeline**. Only ESLint (`pnpm lint`) and TypeScript (`pnpm exec tsc --noEmit`) exist.
+> **Current state**: Vitest (`pnpm test`, covering `tests/*.test.ts`), asset validation (`pnpm validate:assets`), ESLint (`pnpm lint`), and strict TypeScript (`pnpm exec tsc --noEmit`) are active. Prettier and GitHub Actions CI are not yet configured.
 
 When adding or modifying logic, establish and maintain the following test pyramid (recommended TS runner: **Vitest** for unit/integration, **Playwright** for smoke/runtime verification):
 
@@ -625,7 +629,8 @@ Follow this 10-step workflow for every non-trivial change:
 
 Every coding agent working in this repository **MUST**:
 
-1. **Read `AGENTS.md` first** before inspecting or editing code, and follow the Next.js 16 rule (`node_modules/next/dist/docs/`) when touching Next.js APIs.
+1. **Follow the game-development skill router**: For any game-development task, load the `router` skill first (`.agents/skills/router/SKILL.md` / `.claude/skills/router/SKILL.md`) and follow the skill it points to.
+2. **Read `AGENTS.md` first** before inspecting or editing code, and follow the Next.js 16 rule (`node_modules/next/dist/docs/`) when touching Next.js APIs.
 2. **Inspect before creating**: Search for existing utilities, constants, and systems before introducing new ones.
 3. **Follow established conventions**: Match the dual-layer state architecture (non-reactive singletons for 60 FPS loops, Zustand for coarse UI state), scratch-object reuse, and `lib/constants.ts` centralization.
 4. **Never blindly rewrite working systems**: Understand all callers, invariants, and side effects before refactoring.
@@ -663,6 +668,7 @@ All P0–P2 risks from the initial audit have been resolved:
 - **Phone frame rate**: draw calls cost the most there, then lights. `aircraftMesh.ts` joins plain paints into one mesh; `QUALITY.light` has no aircraft lamps and no near shadow map. `adaptiveResolution.ts` lowers resolution first and then `sceneDetail()`, which scales viewing distances: multiply new ranges by it. No `backdrop-blur` over the running game.
 - **Rebuilding Algiers**: `python scripts/algiers/fetch.py <data_dir>`, then `node scripts/algiers/bake.mjs <data_dir>` and open http://127.0.0.1:4180 in a browser, `scripts/blender/facades.py -- <out_dir>` for the facade sheet (ship its alpha as `255 - alpha / 2`: a canvas loses the colour of transparent pixels). Raise the `?v=` of each changed file. Keep the OpenStreetMap and EOX credits on the front page and in `THIRD_PARTY_NOTICES.md`.
 - **Aerodynamics**: coefficients live in `c182.ts` exactly as JSBSim has them; rows marked `ext` are ours. Balance the feel in `lib/constants.ts` (mass, `ENGINE_POWER_SCALE`, assist limits), not in the tables. `c182.ts` and `turbulence.ts` carry third-party terms: keep `THIRD_PARTY_NOTICES.md` and the file headers in step.
+- **Day/Night & Algeria Weather** (`skyTime.ts`, `weather.ts`, `atmosphere.ts`, `Environment.tsx`, `Precipitation.tsx`): On the Algeria map in `Live` mode, the sky follows real Algeria time (CET, UTC+1) using NOAA solar/lunar astronomy at the aircraft's live `(lat, lon)` and fetches real regional weather from Open-Meteo via `openMap.ts` (falling back smoothly to a regional Mediterranean/Atlas/Sahara diurnal climatology model). Time (`Live`, `Dawn`, `Day`, `Dusk`, `Night`, `Cycle` — key `C`) and Weather (`Live`, `Clear`, `Cloudy`, `Rain`, `Storm` — key `M`) work on both worlds; the front-page demo stays in clear daylight. Night city streetlights, lit building windows, runway edge/threshold lamps, phased moon, starfield, wet tarmac sheen, and PMREM environment refreshes are all WebGPU/WebGL2 TSL-safe with zero extra city/terrain draw calls.
 - **Wind**: `setWindLevel` picks the weather; randomness is seeded and restarts with each flight so tests repeat. Read `steadyWind` for instruments, `surfaceWind` for scenery, `deckWind` for clouds and `wind` only for aerodynamics.
 - **Propeller**: turns clockwise from the cockpit (negative about the model's +Z). The visible step is capped at `PROP_MAX_STEP`, because past 60° a frame three blades look reversed.
 - **Lights**: `settingsStore.lights` is `all`, `nav` or `off`. Switch lights by intensity, never by removing them: a change in light count recompiles every material.
@@ -679,3 +685,11 @@ All P0–P2 risks from the initial audit have been resolved:
 - Add Prettier & GitHub Actions CI running `tsc --noEmit`, `eslint`, `vitest`, `validate:assets`, and `pnpm build`.
 - Atlas remaining `cessna.glb` interior/exterior material slots into a single PBR texture atlas if further reducing player aircraft draw calls.
 - Introduce Rust/WASM (`crates/sim-core`) and authoritative Rust backend only when multiplayer or heavy procedural erosion warrants it.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

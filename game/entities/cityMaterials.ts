@@ -4,7 +4,7 @@ import {
   abs, attribute, clamp, float, Fn, fract, fwidth, If, int, length, max, mix, sin, normalGeometry, positionWorld, smoothstep,
   step, texture, time, uv, varying, vec2, vec3, vec4,
 } from "three/tsl";
-import { cloudShadow } from "@/game/effects/atmosphere";
+import { cloudShadow, nightFactor, rainWetness } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
 import { Paint } from "@/game/systems/cityBuilder";
 
@@ -103,12 +103,34 @@ export function createFacadeMaterial(sheet: THREE.DataArrayTexture): MeshStandar
   const paint = info.z;
   const painted = step(0.5, paint);
   const ground = paintedSurface(at, paint, tint, vec2(info.w, tone.a.mul(255)).div(2), noise.sample(wp.xz.div(37)).g);
-  mat.colorNode = vec4(mix(colour, ground, painted).mul(dirt), 1);
+  const wetRoof = mix(float(1), float(0.78), rainWetness.mul(wall.oneMinus()));
+  mat.colorNode = vec4(mix(colour, ground, painted).mul(dirt).mul(wetRoof), 1);
   mat.aoNode = mix(street, float(1), painted);
-  mat.roughnessNode = mix(
+  const baseRough = mix(
     mix(mix(float(0.88), float(0.95), step(ROOF - 0.5, info.x)), float(0.12), glass),
-    mix(float(0.86), float(0.1), step(Paint.WATER - 0.5, paint)), painted,
+    mix(float(0.86), float(0.1), step(Paint.WATER - 0.5, paint)),
+    painted,
   );
+  mat.roughnessNode = mix(baseRough, baseRough.mul(0.5), rainWetness.mul(wall.oneMinus()));
+
+  // Night-time lit building windows (restrained natural HDR luminance) and floodlit pitches.
+  const nightOn = smoothstep(0.14, 0.8, nightFactor);
+  const bldgSeed = fract(wp.x.mul(0.031).add(wp.z.mul(0.047)));
+  const winHash = fract(pane.mul(7.13).add(bldgSeed.mul(3.71)));
+  // Ground-floor shops stay lit more often than upper apartments.
+  const isShop = step(at.y, 1.05).mul(wall);
+  const litThreshold = mix(float(0.64), float(0.38), isShop);
+  const windowLit = smoothstep(litThreshold, litThreshold.add(0.08), winHash)
+    .mul(glass)
+    .mul(painted.oneMinus());
+  const winColor = mix(
+    vec3(1.0, 0.66, 0.28),
+    mix(vec3(1.0, 0.88, 0.66), vec3(0.76, 0.88, 1.0), smoothstep(0.78, 0.98, pane)),
+    pane,
+  );
+  const isPitch = paint.greaterThan(Paint.FOOTBALL - 0.5).and(paint.lessThan(Paint.FOOTBALL + 0.5)).select(float(1), float(0));
+  const pitchGlow = vec3(0.22, 0.3, 0.16).mul(isPitch).mul(0.32);
+  mat.emissiveNode = winColor.mul(windowLit).mul(0.72).add(pitchGlow).mul(nightOn);
   underClouds(mat);
   return mat;
 }
@@ -119,7 +141,16 @@ export function createPaintedMaterial(roughness: number): MeshStandardNodeMateri
   const noise = texture(noiseTexture());
   const wp = positionWorld;
   const grain = noise.sample(vec2(wp.x.add(wp.z).div(31), wp.y.div(47))).g.mul(0.16).add(0.92);
-  mat.colorNode = vec4(max(attribute<"vec4">("color", "vec4").rgb, 0).mul(grain), 1);
+  const baseCol = max(attribute<"vec4">("color", "vec4").rgb, 0).mul(grain);
+  mat.colorNode = vec4(baseCol.mul(mix(float(1), float(0.86), rainWetness)), 1);
+  mat.roughnessNode = mix(float(roughness), float(roughness * 0.62), rainWetness);
+
+  // Subtle, stately architectural uplighting on Algiers stone monuments & port ships
+  // (never over-saturated or glowing neon red on hilltop landmarks).
+  const nightOn = smoothstep(0.16, 0.82, nightFactor);
+  const isStone = smoothstep(0.06, 0.0, baseCol.g.sub(baseCol.r.max(baseCol.b)));
+  const monumentGlow = baseCol.mul(vec3(0.95, 0.72, 0.42)).mul(0.1).mul(isStone);
+  mat.emissiveNode = monumentGlow.mul(nightOn);
   underClouds(mat);
   return mat;
 }

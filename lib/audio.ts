@@ -73,6 +73,8 @@ class AudioEngine {
   private noise: AudioBuffer | null = null;
   private scrapeGain: GainNode | null = null;
   private fireGain: GainNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
 
   // Control tower
   private radio: RadioVoice | null = null;
@@ -146,6 +148,9 @@ class AudioEngine {
 
     this.scrapeGain = this.loopNoise(noise, "bandpass", 1350, 1.8, 1.7).gain;
     this.fireGain = this.loopNoise(noise, "lowpass", 480, 0.7, 0.55).gain;
+    const rain = this.loopNoise(noise, "bandpass", 1800, 0.45, 1.35);
+    this.rainFilter = rain.filter;
+    this.rainGain = rain.gain;
 
     // Wind: a body that rises with speed, hiss over the glass near the limit,
     // and a low roar from whatever hangs in the airflow.
@@ -320,6 +325,29 @@ class AudioEngine {
     const t = this.ctx.currentTime;
     this.scrapeGain.gain.setTargetAtTime(scrape * 0.55, t, 0.05);
     this.fireGain.gain.setTargetAtTime(fire * 0.3, t, 0.3);
+  }
+
+  /** Continuous rainfall ambience over the airframe, 0..1. */
+  setWeatherAudio(rain: number, active: boolean): void {
+    if (!this.ctx || !this.rainGain || !this.rainFilter) return;
+    const t = this.ctx.currentTime;
+    const level = active && this.enabled ? clamp(rain, 0, 1) : 0;
+    this.rainFilter.frequency.setTargetAtTime(1250 + level * 1450, t, 0.15);
+    this.rainGain.gain.setTargetAtTime(level * 0.28, t, 0.18);
+  }
+
+  /** Rolling distant-to-close thunderclap; `distance01` 0 = close, 1 = far. */
+  thunder(distance01: number): void {
+    if (!this.enabled || !this.sfxGain || !this.ctx) return;
+    const d = clamp(distance01, 0, 1);
+    const loud = 1 - d * 0.65;
+    if (d < 0.42) {
+      // Sharp overhead crack for close lightning strikes.
+      this.burst(1900, 160, 0.55, 0.55 * loud, "bandpass", 0.7, 0.85, 0);
+    }
+    this.burst(340 - d * 140, 48, 2.2 + d * 1.4, 0.62 * loud, "lowpass", 0.65, 0.9, 0.04);
+    this.burst(220, 42, 2.8 + d * 1.2, 0.42 * loud, "lowpass", 0.8, 0.75, 0.38);
+    this.voice(44 - d * 10, 1.4, "sine", 0.38 * loud, this.sfxGain, 0.02);
   }
 
   /** Per-frame update. Every parameter glides, so nothing clicks. */

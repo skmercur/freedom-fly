@@ -40,10 +40,17 @@ import {
   vec4,
   vertexColor,
 } from "three/tsl";
-import { cloudShadow, groundWind, sunDirection } from "@/game/effects/atmosphere";
+import {
+  bakedShadowWeight,
+  cloudShadow,
+  groundWind,
+  sunColor,
+  sunDirection,
+  sunIntensity,
+} from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
 import { TREE_HEIGHTS as HEIGHTS } from "@/game/systems/obstacles";
-import { ALGIERS_Z } from "@/lib/constants";
+import { ALGIERS_Z, SUN_INTENSITY } from "@/lib/constants";
 import { quality } from "@/game/systems/quality";
 
 const Q = quality();
@@ -111,7 +118,13 @@ const climate = Fn(([z]: [Node<"float">]) =>
 function translucency(albedo: Node<"vec3">, lit: Node<"float">) {
   const view = normalize(positionWorld.sub(cameraPosition));
   const through = pow(clamp(dot(view, sunDirection), 0, 1), 4);
-  return albedo.mul(vec3(1.5, 1.7, 0.6)).mul(through).mul(lit).mul(0.45);
+  return albedo
+    .mul(vec3(1.5, 1.7, 0.6))
+    .mul(sunColor)
+    .mul(sunIntensity.div(SUN_INTENSITY))
+    .mul(through)
+    .mul(lit)
+    .mul(0.45);
 }
 
 /**
@@ -196,7 +209,8 @@ export function createImpostorMaterial(
   const crown = varying(uv().y);
   const aoN = mix(0.35, 1, smoothstep(0.0, 0.65, crown));
   mat.aoNode = aoN;
-  const lit = vSun.mul(cloudShadow(positionWorld.xz)).mul(mix(0.55, 1, aoN));
+  const bakedSun = mix(float(1), vSun, bakedShadowWeight);
+  const lit = bakedSun.mul(cloudShadow(positionWorld.xz)).mul(mix(0.55, 1, aoN));
   mat.emissiveNode = translucency(albedo, lit);
   mat.receivedShadowNode = Fn(([shadow]: [Node<"float">]) =>
     shadow.mul(1 - LEAK).add(LEAK).mul(lit),
@@ -254,7 +268,8 @@ export function createFoliageMaterial(
     normalWorldGeometry.add(vec3(detail.x, 0, detail.y.negate()).mul(0.45)),
   );
   mat.normalNode = normalize(wn.transformDirection(cameraViewMatrix));
-  const lit = varying(info.y).mul(cloudShadow(positionWorld.xz)).mul(mix(0.45, 1, ao));
+  const bakedSun = mix(float(1), varying(info.y), bakedShadowWeight);
+  const lit = bakedSun.mul(cloudShadow(positionWorld.xz)).mul(mix(0.45, 1, ao));
   mat.emissiveNode = translucency(albedo, lit).mul(isBark.select(0, 1));
   mat.receivedShadowNode = Fn(([shadow]: [Node<"float">]) =>
     shadow.mul(1 - LEAK).add(LEAK).mul(lit),

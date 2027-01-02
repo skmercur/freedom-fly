@@ -5,10 +5,22 @@ import {
   GRAPHICS_MODES,
   LIGHT_MODES,
   nextLightMode,
+  nextTimeMode,
+  nextWeatherMode,
   nextWindLevel,
+  TIME_MODES,
+  WEATHER_MODES,
+  WEATHER_QUALITY_MODES,
   WIND_ORDER,
 } from "@/lib/options";
-import type { GraphicsMode, LightMode, WindLevel } from "@/types/game";
+import type {
+  GraphicsMode,
+  LightMode,
+  TimeMode,
+  WeatherMode,
+  WeatherQualityMode,
+  WindLevel,
+} from "@/types/game";
 
 const KEY = "freedom-fly:settings";
 
@@ -24,9 +36,12 @@ interface PersistedSettings {
   /** Names of towns and landmarks over the landscape. */
   placeNames: boolean;
   windLevel: WindLevel;
+  timeMode: TimeMode;
+  weatherMode: WeatherMode;
   lights: LightMode;
   /** Takes effect when the page is loaded again. */
   graphics: GraphicsMode;
+  weatherQuality: WeatherQualityMode;
   volume: number;
 }
 
@@ -38,8 +53,11 @@ const DEFAULTS: PersistedSettings = {
   towerRadio: true,
   placeNames: true,
   windLevel: "light",
+  timeMode: "live",
+  weatherMode: "live",
   lights: "all",
   graphics: "auto",
+  weatherQuality: "auto",
   volume: 0.7,
 };
 
@@ -52,9 +70,14 @@ interface SettingsState extends PersistedSettings {
   togglePlaceNames: () => void;
   setWindLevel: (level: WindLevel) => void;
   cycleWind: () => void;
+  setTimeMode: (mode: TimeMode) => void;
+  cycleTimeMode: () => void;
+  setWeatherMode: (mode: WeatherMode) => void;
+  cycleWeatherMode: () => void;
   setLights: (mode: LightMode) => void;
   cycleLights: () => void;
   setGraphics: (mode: GraphicsMode) => void;
+  setWeatherQuality: (mode: WeatherQualityMode) => void;
   setVolume: (v: number) => void;
 }
 
@@ -64,8 +87,11 @@ const persist = (s: PersistedSettings) => saveJSON(KEY, s);
 function loadSettings(): PersistedSettings {
   const s = { ...DEFAULTS, ...loadJSON<Partial<PersistedSettings>>(KEY, DEFAULTS) };
   if (!WIND_ORDER.includes(s.windLevel)) s.windLevel = DEFAULTS.windLevel;
+  if (!TIME_MODES.includes(s.timeMode)) s.timeMode = DEFAULTS.timeMode;
+  if (!WEATHER_MODES.includes(s.weatherMode)) s.weatherMode = DEFAULTS.weatherMode;
   if (!LIGHT_MODES.includes(s.lights)) s.lights = DEFAULTS.lights;
   if (!GRAPHICS_MODES.includes(s.graphics)) s.graphics = DEFAULTS.graphics;
+  if (!WEATHER_QUALITY_MODES.includes(s.weatherQuality)) s.weatherQuality = DEFAULTS.weatherQuality;
   return s;
 }
 
@@ -119,6 +145,20 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   cycleWind: () => get().setWindLevel(nextWindLevel(get().windLevel)),
 
+  setTimeMode: (timeMode) => {
+    set({ timeMode });
+    persist({ ...get(), timeMode });
+  },
+
+  cycleTimeMode: () => get().setTimeMode(nextTimeMode(get().timeMode)),
+
+  setWeatherMode: (weatherMode) => {
+    set({ weatherMode });
+    persist({ ...get(), weatherMode });
+  },
+
+  cycleWeatherMode: () => get().setWeatherMode(nextWeatherMode(get().weatherMode)),
+
   setLights: (lights) => {
     set({ lights });
     persist({ ...get(), lights });
@@ -129,6 +169,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setGraphics: (graphics) => {
     set({ graphics });
     persist({ ...get(), graphics });
+  },
+
+  setWeatherQuality: (weatherQuality) => {
+    set({ weatherQuality });
+    persist({ ...get(), weatherQuality });
   },
 
   setVolume: (v) => {

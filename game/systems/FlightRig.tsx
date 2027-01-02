@@ -16,7 +16,9 @@ import { atcCrash, resetAtc, stepAtc } from "@/game/systems/atc";
 import { homeBase, resolveHomeBase } from "@/game/systems/homeBase";
 import { gamepadConfirm, pollGamepad } from "@/game/systems/gamepad";
 import { setMouseAxes } from "@/game/systems/input";
-import { setWindLevel } from "@/game/systems/wind";
+import { skyState, stepSkyTime } from "@/game/systems/skyTime";
+import { onThunder, stepWeather, weather } from "@/game/systems/weather";
+import { setWeatherWind, setWindLevel } from "@/game/systems/wind";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { endWreck, startWreck, stepWreck, wreck } from "@/game/systems/wreckage";
 import { CABIN } from "@/game/systems/wreckParts";
@@ -39,6 +41,7 @@ import {
   CAMERA_LOOK_AHEAD,
   CAMERA_MIN_GROUND,
   CAMERA_SMOOTH,
+  CLOUD_BASE,
   FOV_BASE,
   FOV_SPEED_KICK,
   FOV_SPEED_RANGE,
@@ -306,8 +309,11 @@ export function FlightRig() {
   }, []);
 
   useEffect(() => {
+    const offThunder = onThunder((dist) => {
+      if (useGameStore.getState().phase === "flying") audio().thunder(dist);
+    });
     let spawnedFlight = useGameStore.getState().flightId;
-    return registerFrameTask(FrameStage.SIM, (state, dt) => {
+    const unsub = registerFrameTask(FrameStage.SIM, (state, dt) => {
       const camera = state.camera;
       const store = useGameStore.getState();
       const demo = isDemo(store.phase);
@@ -321,7 +327,53 @@ export function FlightRig() {
         teleportBody(flight.position, flight.quaternion, flight.velocity);
       }
 
-      setWindLevel(useSettingsStore.getState().windLevel);
+      const settings = useSettingsStore.getState();
+      setWindLevel(settings.windLevel);
+
+      // Step astronomical Algeria day/night and live/diurnal weather before flight & world.
+      const lat = geo.real ? zToLat(flight.position.z) : ALGIERS_FRAME.lat;
+      const lon = geo.real ? xToLon(flight.position.x) : ALGIERS_FRAME.lon;
+      const overcast = Math.max(0, Math.min(1, (weather.cloudCover - 0.35) / 0.65));
+      stepSkyTime(
+        dt,
+        settings.timeMode,
+        geo.real,
+        demo,
+        lat,
+        lon,
+        overcast,
+        weather.dust,
+        weather.lightning,
+      );
+      _forward.copy(FORWARD_LOCAL).applyQuaternion(flight.quaternion);
+      const headingRad = Math.atan2(-_forward.x, -_forward.z);
+      const cloudBaseY = CLOUD_BASE - weather.cloudCover * 260 + cloudLift.value;
+      stepWeather(
+        dt,
+        settings.weatherMode,
+        skyState.isAlgeriaLive,
+        geo.real,
+        demo,
+        lat,
+        lon,
+        skyState.dayOfYear,
+        skyState.hours,
+        store.phase === "flying",
+        Date.now(),
+        flight.position.x,
+        flight.position.z,
+        headingRad,
+        Math.max(0, flight.position.y - RIVER_WATER_Y),
+        cloudBaseY,
+      );
+      setWeatherWind(
+        weather.liveWindSpeedMs,
+        weather.liveWindDirRad,
+        weather.liveWindGustMs,
+        weather.storm,
+      );
+      audio().setWeatherAudio(weather.rain, store.phase === "flying");
+
       const waiting = waitForWorld();
       const flying = store.phase === "flying" && !waiting;
       if (flying && fromAnchor(flight.position.x, flight.position.z) > FRAME_REACH) moveAnchor();
@@ -471,6 +523,11 @@ export function FlightRig() {
         }
       }
     });
+    return () => {
+      unsub();
+      offThunder();
+      audio().setWeatherAudio(0, false);
+    };
   }, []);
 
   return (

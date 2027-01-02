@@ -3,7 +3,12 @@
 import { motion } from "framer-motion";
 import { useGameStore } from "@/stores/gameStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { GRAPHICS_LABELS, GRAPHICS_MODES } from "@/lib/options";
+import {
+  GRAPHICS_LABELS,
+  GRAPHICS_MODES,
+  WEATHER_QUALITY_LABELS,
+  WEATHER_QUALITY_MODES,
+} from "@/lib/options";
 import { Button, Choice, FlightOptions, GlassPanel } from "./primitives";
 
 /** A labelled on/off pill switch. */
@@ -49,6 +54,7 @@ export function SettingsPanel() {
     towerRadio,
     placeNames,
     graphics,
+    weatherQuality,
     volume,
     toggleSound,
     toggleMusic,
@@ -57,6 +63,7 @@ export function SettingsPanel() {
     toggleTowerRadio,
     togglePlaceNames,
     setGraphics,
+    setWeatherQuality,
     setVolume,
   } = useSettingsStore();
 
@@ -122,8 +129,19 @@ export function SettingsPanel() {
               window.location.reload();
             }}
           />
+          <Choice
+            label="Weather detail"
+            options={WEATHER_QUALITY_MODES}
+            labels={WEATHER_QUALITY_LABELS}
+            value={weatherQuality}
+            onChange={(mode) => {
+              if (mode === weatherQuality) return;
+              setWeatherQuality(mode);
+              window.location.reload();
+            }}
+          />
           <p className="-mt-1 px-4 text-xs text-white/50">
-            Auto picks what suits this device. A change reloads the game.
+            Auto picks what suits this device. Graphics or weather detail changes reload the game.
           </p>
 
           <div className="rounded-2xl bg-white/5 px-4 py-3">

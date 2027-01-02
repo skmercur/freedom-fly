@@ -55,3 +55,65 @@ export async function fetchPicture(z: number, x: number, y: number): Promise<Ima
   const r = await get(`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${z}/${y}/${x}.jpg`);
   return r ? createImageBitmap(await r.blob(), RAW) : null;
 }
+
+/** Current meteorological snapshot returned by Open-Meteo for a point in Algeria. */
+export interface LiveWeatherSample {
+  weatherCode: number;
+  /** Cloud cover fraction, 0..1. */
+  cloudCover: number;
+  /** Total precipitation rate (mm/h). */
+  precipitationMm: number;
+  /** Rain rate (mm/h). */
+  rainMm: number;
+  temperatureC: number;
+  /** Relative humidity, 0..1. */
+  humidity: number;
+  /** 10 m wind speed (m/s). */
+  windSpeedMs: number;
+  /** Meteorological wind direction (degrees FROM which wind blows, 0 = N, 90 = E). */
+  windDirectionDeg: number;
+  /** 10 m wind gusts (m/s). */
+  windGustMs: number;
+}
+
+interface OpenMeteoResponse {
+  current?: {
+    weather_code?: number;
+    cloud_cover?: number;
+    precipitation?: number;
+    rain?: number;
+    temperature_2m?: number;
+    relative_humidity_2m?: number;
+    wind_speed_10m?: number;
+    wind_direction_10m?: number;
+    wind_gusts_10m?: number;
+  };
+}
+
+/** Live weather for a point in Algeria (Open-Meteo, CC BY 4.0, no API key). */
+export async function fetchWeather(lat: number, lon: number): Promise<LiveWeatherSample | null> {
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}` +
+    "&current=temperature_2m,relative_humidity_2m,precipitation,rain,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m" +
+    "&wind_speed_unit=ms&timezone=Africa%2FAlgiers";
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const data = (await r.json()) as OpenMeteoResponse;
+    const c = data.current;
+    if (!c) return null;
+    return {
+      weatherCode: c.weather_code ?? 0,
+      cloudCover: Math.max(0, Math.min(1, (c.cloud_cover ?? 0) / 100)),
+      precipitationMm: Math.max(0, c.precipitation ?? 0),
+      rainMm: Math.max(0, c.rain ?? 0),
+      temperatureC: c.temperature_2m ?? 20,
+      humidity: Math.max(0, Math.min(1, (c.relative_humidity_2m ?? 50) / 100)),
+      windSpeedMs: Math.max(0, c.wind_speed_10m ?? 3),
+      windDirectionDeg: c.wind_direction_10m ?? 0,
+      windGustMs: Math.max(0, c.wind_gusts_10m ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
