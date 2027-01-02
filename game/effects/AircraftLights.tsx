@@ -1,6 +1,32 @@
 import * as THREE from "three";
+import { MeshBasicNodeMaterial } from "three/webgpu";
+import {
+  abs,
+  clamp,
+  dot,
+  Fn,
+  normalView,
+  positionViewDirection,
+  pow,
+  smoothstep,
+  texture,
+  time,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from "three/tsl";
+import {
+  aircraftLightDir,
+  aircraftLightPos,
+  aircraftLightPower,
+} from "@/game/effects/atmosphere";
+import { noiseTexture } from "@/game/effects/noiseTexture";
 import { flight } from "@/game/systems/flight";
-import { quality } from "@/game/systems/quality";
+import { quality, weatherQuality } from "@/game/systems/quality";
+import { skyState } from "@/game/systems/skyTime";
+import { weather } from "@/game/systems/weather";
 import type { LightMode } from "@/types/game";
 
 /**
@@ -242,54 +268,66 @@ export function createAircraftLights(
   beaconLight.position.copy(pBeacon);
   lamp(beaconLight);
 
-  // 4. Landing & Taxi Headlights (Flares + Volumetric Cones + Runway SpotLight!)
-  const landFlareL = makeFlare(pLandingL, "#fff4d8", 0.7, 0.8);
-  const landFlareR = makeFlare(pTaxiR, "#fff4d8", 0.6, 0.72);
+  // 4. Landing & Taxi Headlights (Flares + Sleek TSL Volumetric Scattering Beams + Runway SpotLight)
+  const landFlareL = makeFlare(pLandingL, "#fff4d8", 0.65, 0.78);
+  const landFlareR = makeFlare(pTaxiR, "#fff4d8", 0.56, 0.7);
 
-  // Volumetric additive light cones pointing forward along -Z (pitched down -4°)
-  const coneLen = 26;
-  const coneGeo = new THREE.ConeGeometry(4.4, coneLen, 20, 1, true);
-  // ConeGeometry apex is at +Y/2, base at -Y/2 → rotate +90° X so apex is at origin and beam extends along -Z!
+  // Sleek 64 m volumetric landing-light cones with Fresnel edge roll-off & drifting rain/mist scatter.
+  const coneLen = 64;
+  const coneGeo = new THREE.ConeGeometry(7.2, coneLen, 24, 1, true);
   coneGeo.translate(0, -coneLen * 0.5, 0);
   coneGeo.rotateX(Math.PI / 2);
   ownedGeos.push(coneGeo);
 
-  const coneMat = new THREE.MeshBasicMaterial({
-    map: beamTex,
-    color: "#fff4d4",
+  const beamStrength = uniform(0);
+  const beamMist = uniform(0);
+  const coneMat = new MeshBasicNodeMaterial({
     blending: THREE.AdditiveBlending,
     transparent: true,
-    opacity: 0.22,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     fog: false,
     toneMapped: false,
   });
+  coneMat.colorNode = Fn(() => {
+    const u = uv();
+    // Soft Fresnel roll-off eliminates hard geometric cone edges from every angle.
+    const fresnelEdge = pow(clamp(abs(dot(normalView, positionViewDirection)), 0, 1), 2.1);
+    // Longitudinal attenuation: bright near lamp housing (v=1), smooth exponential fade far out (v=0).
+    const along = pow(u.y, 2.6).mul(smoothstep(0.99, 0.9, u.y));
+    // Subtle drifting mist/rain streaks catching light inside the volumetric cone.
+    const mistUv = vec2(u.x.mul(3.5), u.y.mul(5.0).sub(time.mul(3.2)));
+    const mistNoise = texture(noiseTexture(), mistUv).r.mul(0.55).add(0.65);
+    const scatter = fresnelEdge.mul(along).mul(mistNoise).mul(beamStrength);
+    const col = vec3(1.0, 0.93, 0.78).mul(scatter.mul(beamMist.mul(0.8).add(0.55)));
+    return vec4(col, clamp(scatter, 0, 0.34));
+  })();
   ownedMats.push(coneMat);
 
   const beamL = new THREE.Mesh(coneGeo, coneMat);
   beamL.position.copy(pLandingL);
-  beamL.rotation.x = -0.065; // slightly nose-down for runway glidepath
-  group.add(beamL);
+  beamL.rotation.x = -0.07; // slightly nose-down for runway glidepath
+  const showVolBeams = weatherQuality().volumetricBeams;
+  if (showVolBeams) group.add(beamL);
 
   const beamR = new THREE.Mesh(coneGeo, coneMat);
   beamR.position.copy(pTaxiR);
-  beamR.rotation.x = -0.085;
+  beamR.rotation.x = -0.09;
   beamR.scale.set(0.88, 0.88, 0.85);
-  group.add(beamR);
+  if (showVolBeams) group.add(beamR);
 
   // Forward SpotLight illuminating the runway deck, markings, and hangar on approach!
   const spotTarget = new THREE.Object3D();
-  spotTarget.position.set(0, -5.5, -55);
+  spotTarget.position.set(0, -8.5, -80);
   group.add(spotTarget);
 
   const landingSpot = new THREE.SpotLight(
     "#fff4d6",
     60,
-    180,
-    Math.PI / 6.5,
-    0.55,
-    1.5,
+    280,
+    Math.PI / 6.2,
+    0.6,
+    1.35,
   );
   landingSpot.position.set(0, 0.84, -1.35);
   landingSpot.target = spotTarget;
@@ -331,36 +369,67 @@ export function createAircraftLights(
     for (const g of landingGlow) g.mat.emissiveIntensity = landing ? g.lit : 0;
   };
 
+  const _beamOrigin = new THREE.Vector3();
+  const _beamForward = new THREE.Vector3();
+
   const update = (dt: number, mode: LightMode) => {
     clock += dt;
     if (mode !== applied) applySwitch(mode);
-    if (mode === "off") return;
+    if (mode === "off") {
+      aircraftLightPower.value = 0;
+      beamStrength.value = 0;
+      return;
+    }
+
+    const night = skyState.palette.nightFactor;
+    const hazeMist = Math.min(1, weather.rain * 0.85 + Math.max(0, weather.haze - 1) * 0.28);
+    const darkBoost = Math.max(night, weather.rain * 0.55);
 
     // Wingtip double-flash xenon strobe
     const strobe = evaluateStrobePulse(clock);
-    const strobeScale = 0.12 + strobe * 1.5;
+    const strobeScale = (0.12 + strobe * 1.4) * (1 + darkBoost * 0.35);
     strobeFlareL.sprite.scale.set(strobeScale, strobeScale, 1);
     strobeFlareR.sprite.scale.set(strobeScale, strobeScale, 1);
     // Invisible sprites would still cost a draw call each.
     strobeFlareL.sprite.visible = strobeFlareR.sprite.visible = strobe > 0.01;
-    strobeFlareL.mat.opacity = strobe * 0.98;
-    strobeFlareR.mat.opacity = strobe * 0.98;
-    strobeFlashLight.intensity = strobe * 14;
+    strobeFlareL.mat.opacity = strobe * 0.96;
+    strobeFlareR.mat.opacity = strobe * 0.96;
+    strobeFlashLight.intensity = strobe * (14 + darkBoost * 18);
 
     // Rotating tail anti-collision red beacon
     const beacon = evaluateBeaconPulse(clock);
-    const bScale = 0.2 + beacon * 0.75;
+    const bScale = (0.18 + beacon * 0.68) * (1 + darkBoost * 0.3);
     beaconFlare.sprite.scale.set(bScale, bScale, 1);
     beaconFlare.mat.opacity = 0.16 + beacon * 0.84;
-    beaconLight.intensity = 0.35 + beacon * 6.5;
+    beaconLight.intensity = 0.35 + beacon * (6.5 + darkBoost * 6);
 
-    // Landing & taxi headlights (intensify volumetric glow near the runway/ground)
+    // Cockpit avionics & nav glow read crisper at night.
+    portLight.intensity = NAV_INTENSITY * (1 + darkBoost * 0.85);
+    stbdLight.intensity = NAV_INTENSITY * (1 + darkBoost * 0.85);
+    cockpitLight.intensity = COCKPIT_INTENSITY * (1 + darkBoost * 1.0);
+
+    // Landing & taxi headlights: push shared world-space cone uniforms so rain streaks,
+    // wet roads, runway, and water physically catch the landing beam!
     if (mode === "all") {
-      const lowAltBoost = Math.max(0, 1 - flight.altitude / 160);
-      // Beams barely register in daylight; only hint at them near the ground.
-      coneMat.opacity = lowAltBoost * 0.03;
-      beamL.visible = beamR.visible = lowAltBoost > 0.02;
-      landingSpot.intensity = 22 + lowAltBoost * 115;
+      _beamOrigin.set(0, 0.84, -1.35).applyQuaternion(flight.renderQuaternion).add(flight.renderPosition);
+      _beamForward.set(0, -0.08, -1).normalize().applyQuaternion(flight.renderQuaternion);
+      aircraftLightPos.value.copy(_beamOrigin);
+      aircraftLightDir.value.copy(_beamForward);
+      aircraftLightPower.value = 0.22 + night * 0.78 + weather.rain * 0.2;
+
+      const lowAltBoost = Math.max(0, 1 - flight.altitude / 240);
+      // Volumetric scattering is restrained in clear air and cinematic in heavy night rain/fog.
+      const scatterLevel =
+        night * (0.08 + hazeMist * 0.28 + lowAltBoost * 0.07) +
+        (1 - night) * hazeMist * 0.06;
+      beamStrength.value = Math.min(0.42, scatterLevel);
+      beamMist.value = hazeMist;
+      beamL.visible = beamR.visible = showVolBeams && scatterLevel > 0.015;
+      landingSpot.intensity = 28 + lowAltBoost * 120 + night * (110 + lowAltBoost * 170);
+    } else {
+      aircraftLightPower.value = 0;
+      beamStrength.value = 0;
+      beamL.visible = beamR.visible = false;
     }
   };
 

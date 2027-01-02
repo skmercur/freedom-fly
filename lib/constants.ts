@@ -243,6 +243,75 @@ export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
   },
 };
 
+// --- Weather & Atmosphere Quality Tiers (LOW / MEDIUM / HIGH / ULTRA) ------
+export interface WeatherQualityProfile {
+  /** Near-field high-detail 3D rain streaks around the camera & aircraft. */
+  nearDrops: number;
+  /** Mid-field volumetric rain streaks bridging near rain into haze. */
+  midDrops: number;
+  /** Distant slanted volumetric rain curtains/squall shafts. */
+  rainSheets: number;
+  /** Ground, runway & water rain impact splash particles. */
+  splashes: number;
+  /** Dynamic airflow windshield/lens water droplets & rivulets. */
+  windshield: boolean;
+  /** Dual-layer volumetric landing-light beams with rain scattering. */
+  volumetricBeams: boolean;
+  /** Wet tarmac puddles & animated raindrop ripple normals. */
+  puddles: boolean;
+  /** Max lightning bolt branching segments per strike. */
+  lightningSegments: number;
+  /** Secondary intra-cloud lightning arcs alongside main bolts. */
+  cloudArcs: boolean;
+}
+
+export const WEATHER_QUALITY: Record<"low" | "medium" | "high" | "ultra", WeatherQualityProfile> = {
+  low: {
+    nearDrops: 650,
+    midDrops: 450,
+    rainSheets: 8,
+    splashes: 0,
+    windshield: false,
+    volumetricBeams: false,
+    puddles: false,
+    lightningSegments: 36,
+    cloudArcs: false,
+  },
+  medium: {
+    nearDrops: 1800,
+    midDrops: 1600,
+    rainSheets: 20,
+    splashes: 140,
+    windshield: true,
+    volumetricBeams: true,
+    puddles: true,
+    lightningSegments: 64,
+    cloudArcs: false,
+  },
+  high: {
+    nearDrops: 3800,
+    midDrops: 3200,
+    rainSheets: 36,
+    splashes: 320,
+    windshield: true,
+    volumetricBeams: true,
+    puddles: true,
+    lightningSegments: 96,
+    cloudArcs: true,
+  },
+  ultra: {
+    nearDrops: 6200,
+    midDrops: 5400,
+    rainSheets: 54,
+    splashes: 520,
+    windshield: true,
+    volumetricBeams: true,
+    puddles: true,
+    lightningSegments: 128,
+    cloudArcs: true,
+  },
+};
+
 // --- Water ---------------------------------------------------------------
 /** The aircraft's own air stirs the water below this height (metres). */
 export const DOWNWASH_HEIGHT = 9;

@@ -3,6 +3,8 @@ import type { RootState } from "@react-three/fiber";
 import { cullingStats } from "@/game/systems/culling";
 import { groundHeightAt } from "@/game/systems/terrain";
 import { flight, resetFlight } from "@/game/systems/flight";
+import { setDevHourOverride, skyState } from "@/game/systems/skyTime";
+import { weather } from "@/game/systems/weather";
 
 /**
  * Development-only inspection handle (`window.__ff`).
@@ -21,6 +23,9 @@ interface DevProbe {
   view: DevView | null;
   state: RootState | null;
   flight: typeof flight;
+  sky: typeof skyState;
+  weather: typeof weather;
+  setHour: typeof setDevHourOverride;
   reset: typeof resetFlight;
   ground: typeof groundHeightAt;
   stats: typeof cullingStats;
@@ -30,6 +35,9 @@ const probe: DevProbe = {
   view: null,
   state: null,
   flight,
+  sky: skyState,
+  weather,
+  setHour: setDevHourOverride,
   reset: resetFlight,
   ground: groundHeightAt,
   stats: cullingStats,

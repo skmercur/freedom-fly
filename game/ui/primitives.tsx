@@ -6,6 +6,10 @@ import { audio } from "@/lib/audio";
 import {
   LIGHT_LABELS,
   LIGHT_MODES,
+  TIME_LABELS,
+  TIME_MODES,
+  WEATHER_LABELS,
+  WEATHER_MODES,
   WIND_LABELS,
   WIND_ORDER,
 } from "@/lib/options";
@@ -52,7 +56,7 @@ export function Choice<T extends string>({
             type="button"
             aria-pressed={o === value}
             onClick={() => onChange(o)}
-            className={`min-h-9 flex-1 rounded-lg px-1 text-sm font-medium transition-colors ${
+            className={`min-h-9 flex-1 rounded-lg px-1 text-xs sm:text-sm font-medium transition-colors ${
               o === value
                 ? "bg-teal-400 text-slate-900"
                 : "bg-white/10 text-white/85 hover:bg-white/20"
@@ -66,14 +70,32 @@ export function Choice<T extends string>({
   );
 }
 
-/** Wind and light switches, shown in the settings and while paused. */
+/** Wind, time, weather and light switches, shown in the settings and while paused. */
 export function FlightOptions() {
+  const timeMode = useSettingsStore((s) => s.timeMode);
+  const weatherMode = useSettingsStore((s) => s.weatherMode);
   const windLevel = useSettingsStore((s) => s.windLevel);
   const lights = useSettingsStore((s) => s.lights);
+  const setTimeMode = useSettingsStore((s) => s.setTimeMode);
+  const setWeatherMode = useSettingsStore((s) => s.setWeatherMode);
   const setWindLevel = useSettingsStore((s) => s.setWindLevel);
   const setLights = useSettingsStore((s) => s.setLights);
   return (
     <>
+      <Choice
+        label="Time of day"
+        options={TIME_MODES}
+        labels={TIME_LABELS}
+        value={timeMode}
+        onChange={setTimeMode}
+      />
+      <Choice
+        label="Weather"
+        options={WEATHER_MODES}
+        labels={WEATHER_LABELS}
+        value={weatherMode}
+        onChange={setWeatherMode}
+      />
       <Choice
         label="Wind"
         options={WIND_ORDER}

@@ -4,8 +4,8 @@ import { useEffect } from "react";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import type { Node } from "three/webgpu";
-import { attribute, positionWorld, smoothstep, uv, varying } from "three/tsl";
-import { cloudShadow } from "@/game/effects/atmosphere";
+import { attribute, float, mix, positionWorld, smoothstep, uv, varying } from "three/tsl";
+import { bakedShadowWeight, cloudShadow } from "@/game/effects/atmosphere";
 import { releaseWater, takeWater } from "@/game/effects/gameWater";
 import {
   getRiverCenterX,
@@ -70,7 +70,8 @@ export function RiverWater() {
       course: uv() as unknown as Node<"vec2">,
       depth: () => info.x.max(0) as unknown as Node<"float">,
       coverage: () => smoothstep(0, 0.12, info.x) as unknown as Node<"float">,
-      shadow: (light) => light.mul(info.y).mul(cloudShadow(positionWorld.xz)) as unknown as Node<"float">,
+      shadow: (light) =>
+        light.mul(mix(float(1), info.y, bakedShadowWeight)).mul(cloudShadow(positionWorld.xz)) as unknown as Node<"float">,
     });
     const { mesh } = surface;
 

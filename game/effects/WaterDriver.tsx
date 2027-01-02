@@ -7,6 +7,7 @@ import { releaseWater, takeWater } from "@/game/effects/gameWater";
 import { flight } from "@/game/systems/flight";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
 import { RIVER_WATER_Y, sampleTerrainHeight } from "@/game/systems/proceduralWorld";
+import { weather } from "@/game/systems/weather";
 import { surfaceWind } from "@/game/systems/wind";
 import { DOWNWASH_HEIGHT } from "@/lib/constants";
 import { useGameStore } from "@/stores/gameStore";
@@ -31,6 +32,7 @@ export function WaterDriver() {
     let splashed = false;
     const unsub = registerFrameTask(FrameStage.EFFECTS, (_, dt) => {
       water.setWind({ direction: _direction.set(surfaceWind.x, surfaceWind.z), speed: _direction.length() });
+      water.setRain(weather.rain);
       const p = flight.position;
       const { phase, crashReason } = useGameStore.getState();
       const height = p.y - RIVER_WATER_Y;

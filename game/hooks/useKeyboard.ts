@@ -18,6 +18,8 @@ import { useSettingsStore } from "@/stores/settingsStore";
  *   F / G            flaps down / up one notch
  *   U                landing gear
  *   L                lights: all, navigation only, off
+ *   C                time of day: live, dawn, day, dusk, night, cycle
+ *   M                weather: live, clear, cloudy, rain, storm
  *   V                wind: calm, light, moderate, strong
  *   T                call the control tower
  *   Space / Enter    fly again after a crash
@@ -98,6 +100,14 @@ export function useKeyboard(): void {
         }
         if (k === "l") {
           useSettingsStore.getState().cycleLights();
+          return;
+        }
+        if (k === "c") {
+          useSettingsStore.getState().cycleTimeMode();
+          return;
+        }
+        if (k === "m") {
+          useSettingsStore.getState().cycleWeatherMode();
           return;
         }
         if (k === "n") {

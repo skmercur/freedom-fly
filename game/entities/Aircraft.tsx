@@ -13,6 +13,7 @@ import { registerPropeller, stepEngine } from "@/game/systems/engine";
 import { flight } from "@/game/systems/flight";
 import { input } from "@/game/systems/input";
 import { FrameStage, registerFrameTask } from "@/game/systems/frameLoop";
+import { weather } from "@/game/systems/weather";
 import { wreck } from "@/game/systems/wreckage";
 import { damp } from "@/lib/math";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -165,10 +166,24 @@ function AircraftModel() {
     container.add(lightsRig.group);
     h.add(container);
 
+    // Track paint materials so rain wetness naturally increases specular fuselage reflections.
+    const paintMats: { mat: THREE.MeshStandardMaterial; dryRough: number }[] = [];
+    const seenMats = new Set<THREE.Material>();
+    container.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || Array.isArray(m.material)) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (mat.isMeshStandardMaterial && !GLOWING.has(mat.name) && !seenMats.has(mat)) {
+        seenMats.add(mat);
+        paintMats.push({ mat, dryRough: mat.roughness });
+      }
+    });
+
     // Smooth damped control-surface angles
     let smPitch = 0;
     let smRoll = 0;
     let smYaw = 0;
+    let lastWet = -1;
 
     const unsub = registerFrameTask(FrameStage.EFFECTS, (state, dt) => {
       stepEngine(dt);
@@ -176,6 +191,15 @@ function AircraftModel() {
       for (const o of body) o.visible = !wrecked;
       lightsRig.update(dt, wrecked ? "off" : useSettingsStore.getState().lights);
       if (wrecked) return;
+
+      // Wet aircraft surfaces gain crisp specular sheen in rain (throttled when unchanged).
+      const wet = weather.wetness;
+      if (Math.abs(wet - lastWet) > 0.02) {
+        lastWet = wet;
+        for (const p of paintMats) {
+          p.mat.roughness = Math.max(0.08, p.dryRough * (1 - wet * 0.36));
+        }
+      }
 
       // Animate primary flight control surfaces smoothly with pilot inputs
       smPitch = damp(smPitch, input.pitch, 14, dt);
@@ -233,6 +257,7 @@ function AircraftModel() {
 
     return () => {
       unsub();
+      for (const p of paintMats) p.mat.roughness = p.dryRough;
       registerPropeller(null);
       propVisual?.dispose();
       lightsRig.dispose();

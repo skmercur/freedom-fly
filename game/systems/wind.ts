@@ -36,9 +36,26 @@ export const gustRates = new THREE.Vector3();
 
 let level: WindLevel = "light";
 let t = 0;
+let liveSpeed: number | null = null;
+let liveDir: number | null = null;
+let liveGust: number | null = null;
+let stormBoost = 0;
 
 export function setWindLevel(next: WindLevel): void {
   level = next;
+}
+
+/** Optional live regional wind (used in Algeria live weather; null restores manual wind). */
+export function setWeatherWind(
+  speedMs: number | null,
+  dirRad: number | null,
+  gustMs: number | null,
+  storm = 0,
+): void {
+  liveSpeed = speedMs;
+  liveDir = dirRad;
+  liveGust = gustMs;
+  stormBoost = Math.max(0, Math.min(1, storm));
 }
 
 export function windLevel(): WindLevel {
@@ -60,11 +77,19 @@ export function windProfile(height: number): number {
  */
 export function stepWind(dt: number, height: number, airspeed: number): void {
   t += dt;
-  const { speed, gust, severity } = WIND_LEVELS[level];
-  // Blows up the valley (-Z) and wanders ±45° over a few minutes, so the home
-  // runway gets a headwind for take-off and only a light crosswind.
+  const preset = WIND_LEVELS[level];
+  const useLive = liveSpeed !== null && liveDir !== null;
+  const speed = useLive ? liveSpeed! : preset.speed + stormBoost * 5.5;
+  const gust = useLive ? (liveGust ?? 1.5) : preset.gust + stormBoost * 4.5;
+  const severity = useLive
+    ? (speed > 10 || stormBoost > 0.4 ? 4 : speed > 6 ? 3 : speed > 2 ? 1 : 0)
+    : Math.min(4, preset.severity + (stormBoost > 0.35 ? 2 : 0));
+
+  // Home valley blows up the valley (-Z) and wanders ±45°; Algeria live weather
+  // uses real wind heading with a slow natural meander.
+  const baseDir = useLive ? liveDir! : -Math.PI / 2;
   const dir =
-    -Math.PI / 2 + 0.5 * Math.sin(t * 0.021) + 0.3 * Math.sin(t * 0.0057 + 2.1);
+    baseDir + 0.5 * Math.sin(t * 0.021) + 0.3 * Math.sin(t * 0.0057 + 2.1);
   const dx = Math.cos(dir);
   const dz = Math.sin(dir);
   const mean = speed * (1 + 0.15 * Math.sin(t * 0.043 + 1));

@@ -60,9 +60,15 @@ const SPECS: Record<"aircraft" | "near" | "far", CascadeSpec> = {
 const LIGHT_DISTANCE = 600;
 const LIGHT_FAR = 2200;
 
-const SUN = new THREE.Vector3(...SUN_DIRECTION).normalize();
-const RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN).normalize();
-const UP = new THREE.Vector3().crossVectors(SUN, RIGHT).normalize();
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const FALLBACK_AXIS = new THREE.Vector3(1, 0, 0);
+const _sun = new THREE.Vector3(...SUN_DIRECTION).normalize();
+const _right = new THREE.Vector3().crossVectors(WORLD_UP, _sun).normalize();
+const _up = new THREE.Vector3().crossVectors(_sun, _right).normalize();
+
+/** Shared dynamic light basis uniforms so cascade edges track sun/moon movement. */
+const shadowRight = uniform(_right.clone());
+const shadowUp = uniform(_up.clone());
 
 /** One map: a stand-in light that the shadow node reads its pose from. */
 class Cascade {
@@ -104,11 +110,11 @@ class Cascade {
   aim(x: number, y: number, z: number): void {
     const texel = (this.spec.extent * 2) / this.spec.mapSize;
     const c = this.center.value.set(x, y, z);
-    const r = c.dot(RIGHT);
-    const u = c.dot(UP);
-    c.addScaledVector(RIGHT, Math.round(r / texel) * texel - r);
-    c.addScaledVector(UP, Math.round(u / texel) * texel - u);
-    this.light.position.copy(c).addScaledVector(SUN, LIGHT_DISTANCE);
+    const r = c.dot(_right);
+    const u = c.dot(_up);
+    c.addScaledVector(_right, Math.round(r / texel) * texel - r);
+    c.addScaledVector(_up, Math.round(u / texel) * texel - u);
+    this.light.position.copy(c).addScaledVector(_sun, LIGHT_DISTANCE);
     this.light.target.position.copy(c);
     this.light.updateMatrixWorld();
     this.light.target.updateMatrixWorld();
@@ -117,8 +123,8 @@ class Cascade {
   /** 0 at the footprint's centre, 1 at its edge. */
   edge(): Node<"float"> {
     const d = positionWorld.sub(this.center);
-    const r = abs(dot(d, uniform(RIGHT)));
-    const u = abs(dot(d, uniform(UP)));
+    const r = abs(dot(d, shadowRight));
+    const u = abs(dot(d, shadowUp));
     return max(r, u).div(this.spec.extent);
   }
 }
@@ -155,7 +161,17 @@ export class SunShadowNode extends ShadowBaseNode {
     altitude: number,
     near: THREE.Vector3,
     far: THREE.Vector3,
+    lightDir?: THREE.Vector3,
   ): void {
+    if (lightDir) {
+      _sun.copy(lightDir).normalize();
+      _right.crossVectors(WORLD_UP, _sun);
+      if (_right.lengthSq() < 1e-4) _right.crossVectors(FALLBACK_AXIS, _sun);
+      _right.normalize();
+      _up.crossVectors(_sun, _right).normalize();
+      shadowRight.value.copy(_right);
+      shadowUp.value.copy(_up);
+    }
     this.aircraft.aim(aircraft.x, aircraft.y, aircraft.z);
     // The sun is half a degree wide: shadows blur with distance to the ground.
     this.aircraft.light.shadow.radius = SPECS.aircraft.radius + Math.min(8, altitude * 0.06);

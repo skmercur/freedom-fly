@@ -3,13 +3,15 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { flight } from "@/game/systems/flight";
+import { skyState } from "@/game/systems/skyTime";
+import { weather } from "@/game/systems/weather";
 import { steadyWind } from "@/game/systems/wind";
 import { geo } from "@/game/systems/geo";
 import { nearestAirport } from "@/game/systems/places";
 import { homeBase } from "@/game/systems/homeBase";
 import { cullingStats } from "@/game/systems/culling";
 import { FLAP_NOTCH_DEG } from "@/lib/constants";
-import { LIGHT_LABELS, WIND_LABELS } from "@/lib/options";
+import { LIGHT_LABELS, WEATHER_KIND_LABELS, WIND_LABELS } from "@/lib/options";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 /** World units are ~metres; convert for aviation-style instruments. */
@@ -67,6 +69,8 @@ export function HUD() {
   const timeRef = useRef<HTMLSpanElement>(null);
   const windSpeedRef = useRef<HTMLSpanElement>(null);
   const windLevelRef = useRef<HTMLSpanElement>(null);
+  const skyClockRef = useRef<HTMLSpanElement>(null);
+  const weatherRef = useRef<HTMLSpanElement>(null);
   const lightsRef = useRef<HTMLSpanElement>(null);
   const windArrowRef = useRef<HTMLSpanElement>(null);
   const stallRef = useRef<HTMLDivElement>(null);
@@ -117,8 +121,18 @@ export function HUD() {
       write(flapsRef, FLAP_NOTCH_DEG[flight.flapNotch].toString());
       write(gearRef, flight.gear > 0.95 ? "DN" : flight.gear < 0.05 ? "UP" : "TR");
       const settings = useSettingsStore.getState();
-      write(windLevelRef, WIND_LABELS[settings.windLevel]);
+      write(windLevelRef, weather.liveWindSpeedMs !== null ? "Live" : WIND_LABELS[settings.windLevel]);
       write(lightsRef, LIGHT_LABELS[settings.lights]);
+      write(
+        skyClockRef,
+        geo.real ? `${skyState.hhmm} CET` : skyState.hhmm,
+      );
+      write(
+        weatherRef,
+        geo.real
+          ? `${WEATHER_KIND_LABELS[weather.kind]} · ${Math.round(weather.temperatureC)}°C`
+          : WEATHER_KIND_LABELS[weather.kind],
+      );
       write(windSpeedRef, Math.round(
           steadyWind.length() * MS_TO_KT,
         ).toString());
@@ -194,6 +208,12 @@ export function HUD() {
           </span>
           <span ref={windSpeedRef}>0</span>
           <span className="ml-1 font-medium text-white/85">kt</span>
+        </div>
+        <div className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/85">
+          Sky <span ref={skyClockRef} className="normal-case tracking-normal" />
+        </div>
+        <div className="font-mono text-xs font-semibold tabular-nums text-white/80 drop-shadow">
+          <span ref={weatherRef}>Scattered</span>
         </div>
         <div ref={homeNameRef} className="mt-2 text-[10px] uppercase tracking-[0.2em] text-white/85">
           Airfield
@@ -272,7 +292,7 @@ export function HUD() {
         hidden
         className="absolute inset-x-0 bottom-0 text-center text-[9px] leading-tight text-white/75"
       >
-        OpenFreeMap © OpenMapTiles, data from OpenStreetMap. Sentinel-2 cloudless by EOX.
+        OpenFreeMap © OpenMapTiles, data from OpenStreetMap. Sentinel-2 cloudless by EOX. Weather by Open-Meteo.
       </div>
 
       {/* Top-right: fps + culling/LOD stats + pause hint */}

@@ -23,8 +23,9 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
-import { applyHaze, sunDirection } from "@/game/effects/atmosphere";
+import { applyHaze, skyHorizon, sunColor, sunDirection, sunIntensity } from "@/game/effects/atmosphere";
 import { noiseTexture } from "@/game/effects/noiseTexture";
+import { SUN_INTENSITY } from "@/lib/constants";
 
 /** Floats per sprite: aPlace, aLook, aTint, aStretch (four vec4). */
 export const SPRITE_STRIDE = 16;
@@ -102,7 +103,10 @@ export function createCrashSpriteMaterial(): MeshBasicNodeMaterial {
     const lambert = clamp(
       px.add(bump).mul(sun.x).add(py.add(bump).mul(sun.y)).add(nz.mul(sun.z)).mul(0.5).add(0.5), 0, 1,
     );
-    const light = mix(vec3(0.3, 0.37, 0.5), vec3(1.75, 1.6, 1.38), lambert);
+    const sunFrac = sunIntensity.div(SUN_INTENSITY);
+    const ambLight = skyHorizon.mul(0.55).add(vec3(0.02, 0.025, 0.04));
+    const directLight = sunColor.mul(sunFrac).mul(1.75).add(ambLight);
+    const light = mix(ambLight, directLight, lambert);
     const smoke = applyHaze(vTint.rgb.mul(light));
 
     // Flames show their own structure: hot cores between darker, sooty folds.

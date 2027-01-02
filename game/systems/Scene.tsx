@@ -3,7 +3,10 @@
 import { useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Environment } from "@/game/effects/Environment";
+import { Lightning } from "@/game/effects/Lightning";
+import { Precipitation } from "@/game/effects/Precipitation";
 import { WaterDriver } from "@/game/effects/WaterDriver";
+import { WindshieldRain } from "@/game/effects/WindshieldRain";
 import { Clouds } from "@/game/effects/Clouds";
 import { CrashEffects } from "@/game/effects/CrashEffects";
 import { Terrain } from "@/game/entities/Terrain";
@@ -60,6 +63,9 @@ export function Scene() {
       <Scenery />
       <Clouds />
       <Environment />
+      <Lightning />
+      <Precipitation />
+      <WindshieldRain />
       <Wreckage />
       <CrashEffects />
       <WaterDriver />

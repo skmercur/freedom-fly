@@ -24,11 +24,31 @@ export type CrashReason =
 /** How much the air moves. */
 export type WindLevel = "calm" | "light" | "moderate" | "strong";
 
+/** Time-of-day selector: real Algeria clock, fixed time, or accelerated cycle. */
+export type TimeMode = "live" | "dawn" | "day" | "sunset" | "night" | "cycle";
+
+/** Weather selector: real Algeria weather, or a chosen condition. */
+export type WeatherMode = "live" | "clear" | "cloudy" | "rain" | "storm";
+
+/** Resolved atmospheric condition reported by the weather system and HUD. */
+export type WeatherKind =
+  | "clear"
+  | "partly-cloudy"
+  | "overcast"
+  | "mist"
+  | "dust"
+  | "rain"
+  | "storm";
+
 /** Aircraft lights: everything, position lights only, or dark. */
 export type LightMode = "all" | "nav" | "off";
 
 /** Graphics profile: chosen for the device, or forced. */
 export type GraphicsMode = "auto" | "light" | "full";
+
+/** Weather & atmospheric detail tier: low, medium, high, ultra (or auto). */
+export type WeatherQualityTier = "low" | "medium" | "high" | "ultra";
+export type WeatherQualityMode = "auto" | WeatherQualityTier;
 
 /** Where a flight begins. */
 export type SpawnPoint = "runway" | "air" | "place";
