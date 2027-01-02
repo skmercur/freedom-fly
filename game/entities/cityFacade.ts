@@ -3,6 +3,7 @@ import { createFacadeMaterial } from "@/game/entities/cityMaterials";
 import { stripToArrayTexture } from "@/game/entities/terrainMaterial";
 import { FACADE_LAYERS, type CityMesh } from "@/game/systems/cityBuilder";
 import { quality } from "@/game/systems/quality";
+import { assetUrl } from "@/lib/constants";
 
 export function cityGeometry(m: CityMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -27,7 +28,7 @@ async function make() {
   const Q = quality().city;
   const image = await new THREE.ImageBitmapLoader()
     .setOptions({ premultiplyAlpha: "none" })
-    .loadAsync(`/textures/algiers_facades${Q.textures}.webp?v=1`);
+    .loadAsync(assetUrl(`/textures/algiers_facades${Q.textures}.webp?v=1`));
   const sheet = stripToArrayTexture(image, true, 8, Q.facadeSize, FACADE_LAYERS);
   image.close();
   return { sheet, material: createFacadeMaterial(sheet) };

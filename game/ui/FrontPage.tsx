@@ -6,6 +6,7 @@ import Image from "next/image";
 import { motion } from "framer-motion";
 import { useGameStore } from "@/stores/gameStore";
 import { audio } from "@/lib/audio";
+import { assetUrl } from "@/lib/constants";
 import { enterFullScreen } from "@/lib/phone";
 import type { Place, SpawnPoint } from "@/types/game";
 
@@ -15,37 +16,37 @@ const REPO_URL = "https://github.com/skmercur/freedom-fly";
 
 const SHOTS = [
   {
-    src: "/showcase/algiers.webp",
+    src: assetUrl("/showcase/algiers.webp"),
     alt: "The aircraft above the bay of Algiers, with the white city climbing the hills behind the port",
     title: "Fly over Algiers",
     text: "The real coast, hills and 100,000 buildings, from the Casbah to the Djamaa el Djazaïr. Start above the bay, facing the old town.",
   },
   {
-    src: "/showcase/algeria.webp",
+    src: assetUrl("/showcase/algeria.webp"),
     alt: "The aircraft above the streets and earth-coloured houses of Ghardaïa in the M'zab valley",
     title: "Cross the whole of Algeria",
     text: "Pick any of 558 towns, or take off from one of 45 civil airports. Streets, buildings and relief load as you fly, and landmarks are named along the way.",
   },
   {
-    src: "/showcase/above-the-clouds.webp",
+    src: assetUrl("/showcase/above-the-clouds.webp"),
     alt: "A white and blue Cessna flying level with a bank of cumulus above a river valley",
     title: "Climb to the cloud base",
     text: "Full throttle gets you there in about two minutes. The clouds drift with the wind and shade the ground below.",
   },
   {
-    src: "/showcase/ridge.webp",
+    src: assetUrl("/showcase/ridge.webp"),
     alt: "The aircraft passing bare rock peaks with patches of snow",
     title: "Fly between the peaks",
     text: "The mountains are generated as you go, so there is no edge to reach.",
   },
   {
-    src: "/showcase/approach.webp",
+    src: assetUrl("/showcase/approach.webp"),
     alt: "The aircraft on final approach with flaps down, a river on the left and the runway ahead",
     title: "Bring it back",
     text: "An arrow points to the airfield from anywhere. Come in slow, wheels down, wings level.",
   },
   {
-    src: "/showcase/runway.webp",
+    src: assetUrl("/showcase/runway.webp"),
     alt: "The aircraft parked beside the runway below a grassy hill",
     title: "Or start from the runway",
     text: "Trees, water and hard landings all end a flight. Watch the wreck, or fly again at once.",
@@ -170,7 +171,7 @@ export function FrontPage({ progress }: { progress: number }) {
     >
       <section className="relative flex min-h-[calc(100svh-3.5rem)] flex-col justify-between">
         <Image
-          src="/showcase/hero.webp"
+          src={assetUrl("/showcase/hero.webp")}
           alt="A Cessna flying up a river valley between forested mountains"
           fill
           preload
@@ -184,7 +185,7 @@ export function FrontPage({ progress }: { progress: number }) {
 
         <header className="relative mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-10">
           <Image
-            src="/web-app-manifest-192x192.png"
+            src={assetUrl("/web-app-manifest-192x192.png")}
             alt=""
             width={40}
             height={40}

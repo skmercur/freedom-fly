@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { texture, uniform } from "three/tsl";
 import { quality } from "@/game/systems/quality";
+import { assetUrl } from "@/lib/constants";
 
 /**
  * Ground textures of Algiers, shared by the terrain material. They start as one
@@ -31,7 +32,7 @@ export async function loadCityGround(): Promise<() => void> {
   const loader = new THREE.TextureLoader();
   const suffix = quality().city.textures;
   const [albedo, mask] = await Promise.all(
-    ["albedo", "mask"].map((n) => loader.loadAsync(`/textures/algiers_${n}${suffix}.webp?v=1`)),
+    ["albedo", "mask"].map((n) => loader.loadAsync(assetUrl(`/textures/algiers_${n}${suffix}.webp?v=1`))),
   );
   albedo.colorSpace = THREE.SRGBColorSpace;
   for (const t of [albedo, mask]) {

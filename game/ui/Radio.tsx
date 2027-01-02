@@ -5,11 +5,12 @@ import { onAtc } from "@/game/systems/atc";
 import { ATC_PHRASES } from "@/lib/atcPhrases";
 import voice from "@/lib/atcVoice.json";
 import { audio } from "@/lib/audio";
+import { assetUrl } from "@/lib/constants";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 /** Recording of each phrase; the version lets browsers cache it for good. */
 const RECORDED: Readonly<Record<string, string>> = voice;
-const urlOf = (id: string) => `/audio/atc/${id}.mp3?v=${RECORDED[id]}`;
+const urlOf = (id: string) => assetUrl(`/audio/atc/${id}.mp3?v=${RECORDED[id]}`);
 
 /** Caption for one call: phrases joined, capitals after each full stop. */
 function caption(call: readonly string[]): string {

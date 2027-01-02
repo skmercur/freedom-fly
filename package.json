@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:itch": "node scripts/build-itch.mjs",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",

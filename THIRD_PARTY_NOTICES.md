@@ -57,6 +57,8 @@ except `lib/algeria.json` and `lib/landmarks.json`.
 - **Landmarks** (`lib/landmarks.json`): names, positions and stadium capacities from Wikidata,
   https://www.wikidata.org, CC0 1.0. Military places are left out. `scripts/algeria/landmarks.mjs` shows how the
   file is made. Other place names come with the map tiles above.
+- **Weather** (`game/systems/openMap.ts`, `game/systems/weather.ts`): live regional meteorological readings for
+  Algeria from Open-Meteo, https://open-meteo.com, CC BY 4.0.
 
 ## Poly Haven
 

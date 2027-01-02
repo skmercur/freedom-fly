@@ -7,32 +7,36 @@
  */
 
 // --- Models & Textures (served from /public) ------------------------------
+/** Prefix public asset URLs with `.` when building for itch.io's subfolder CDN. */
+export const assetUrl = (path: string): string =>
+  process.env.NEXT_PUBLIC_ITCH_BUILD === "1" ? `.${path}` : path;
+
 /** Player aircraft (Blender multi-LOD + PIVOT_Propeller, nose along -Z). */
 // Models are cached as immutable for a year: raise `v` whenever the file changes.
-export const AIRCRAFT_MODEL_URL = "/models/cessna.glb?v=3";
+export const AIRCRAFT_MODEL_URL = assetUrl("/models/cessna.glb?v=3");
 /** The same aircraft torn into parts (scripts/blender/wreck.py). */
-export const WRECK_MODEL_URL = "/models/wreck.glb?v=2";
+export const WRECK_MODEL_URL = assetUrl("/models/wreck.glb?v=2");
 /** Home airfield complex (Blender trim-sheeted multi-LOD, strip along Z). */
-export const RUNWAY_MODEL_URL = "/models/airfield.glb";
-export const AIRFIELD_ALBEDO_URL = "/textures/airfield_albedo.webp";
-export const AIRFIELD_NORMAL_URL = "/textures/airfield_normal.webp";
-export const AIRFIELD_ORM_URL = "/textures/airfield_orm.webp";
-export const ASPHALT_ALBEDO_URL = "/textures/asphalt_albedo.webp";
-export const ASPHALT_NORMAL_URL = "/textures/asphalt_normal.webp";
-export const CONCRETE_ALBEDO_URL = "/textures/concrete_albedo.webp";
+export const RUNWAY_MODEL_URL = assetUrl("/models/airfield.glb");
+export const AIRFIELD_ALBEDO_URL = assetUrl("/textures/airfield_albedo.webp");
+export const AIRFIELD_NORMAL_URL = assetUrl("/textures/airfield_normal.webp");
+export const AIRFIELD_ORM_URL = assetUrl("/textures/airfield_orm.webp");
+export const ASPHALT_ALBEDO_URL = assetUrl("/textures/asphalt_albedo.webp");
+export const ASPHALT_NORMAL_URL = assetUrl("/textures/asphalt_normal.webp");
+export const CONCRETE_ALBEDO_URL = assetUrl("/textures/concrete_albedo.webp");
 /** Conifer/broadleaf trees and boulders (Blender, multi-LOD, baked AO). */
-export const TREES_MODEL_URL = "/models/trees.glb";
-export const ROCKS_MODEL_URL = "/models/rocks.glb";
+export const TREES_MODEL_URL = assetUrl("/models/trees.glb");
+export const ROCKS_MODEL_URL = assetUrl("/models/rocks.glb");
 /** Foliage card atlas: spruce branch, leaf clump, bark (alpha = cut-out). */
-export const FOLIAGE_ALBEDO_URL = "/textures/foliage_albedo.webp";
-export const FOLIAGE_NORMAL_URL = "/textures/foliage_normal.webp";
+export const FOLIAGE_ALBEDO_URL = assetUrl("/textures/foliage_albedo.webp");
+export const FOLIAGE_NORMAL_URL = assetUrl("/textures/foliage_normal.webp");
 /** Tree impostor atlas: 4 azimuths x 3 species across, 3 elevations down. */
-export const TREE_IMPOSTOR_ALBEDO_URL = "/textures/tree_impostor_albedo.webp";
-export const TREE_IMPOSTOR_NORMAL_URL = "/textures/tree_impostor_normal.webp";
+export const TREE_IMPOSTOR_ALBEDO_URL = assetUrl("/textures/tree_impostor_albedo.webp");
+export const TREE_IMPOSTOR_NORMAL_URL = assetUrl("/textures/tree_impostor_normal.webp");
 /** Six-way-lit Cycles cloud sprites: RGB = lit from right/left/top, A = density. */
-export const CLOUD_LIGHT_A_URL = "/textures/cloud_light_a.webp";
+export const CLOUD_LIGHT_A_URL = assetUrl("/textures/cloud_light_a.webp");
 /** RGB = lit from bottom/front/back. */
-export const CLOUD_LIGHT_B_URL = "/textures/cloud_light_b.webp";
+export const CLOUD_LIGHT_B_URL = assetUrl("/textures/cloud_light_b.webp");
 
 // --- Model Scaling & Alignment -------------------------------------------
 /** Longest dimension the aircraft model is scaled to (world units). */
@@ -106,8 +110,8 @@ export const TOWN_START = {
 } as const;
 /** The city is loaded once the camera is this close to its centre (metres). */
 export const CITY_LOAD_DISTANCE = 17000;
-export const CITY_DATA_URL = "/data/algiers.bin?v=1";
-export const CITY_MODEL_URL = "/models/algiers.glb?v=1";
+export const CITY_DATA_URL = assetUrl("/data/algiers.bin?v=1");
+export const CITY_MODEL_URL = assetUrl("/models/algiers.glb?v=1");
 
 // --- Forest & rocks -----------------------------------------------------------
 /** Scatter cell edge (metres). */
@@ -183,8 +187,8 @@ export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
     antialias: true,
     terrainTexture: {
       size: 1024,
-      albedo: "/textures/terrain_albedo.webp",
-      normal: "/textures/terrain_normal_rough.webp",
+      albedo: assetUrl("/textures/terrain_albedo.webp"),
+      normal: assetUrl("/textures/terrain_normal_rough.webp"),
       anisotropy: 8,
     },
     terrainDetail: true,
@@ -215,8 +219,8 @@ export const QUALITY: Record<"full" | "light", GraphicsProfile> = {
     antialias: false,
     terrainTexture: {
       size: 512,
-      albedo: "/textures/terrain_albedo_512.webp",
-      normal: "/textures/terrain_normal_rough_512.webp",
+      albedo: assetUrl("/textures/terrain_albedo_512.webp"),
+      normal: assetUrl("/textures/terrain_normal_rough_512.webp"),
       anisotropy: 2,
     },
     terrainDetail: false,
